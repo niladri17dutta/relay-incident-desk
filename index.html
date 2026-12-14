@@ -2,23 +2,37 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Relay · Incident desk</title><link rel="stylesheet" href="style.css">
-<script defer src="rules.js"></script><script defer src="app.js"></script></head>
+<script defer src="rules.js"></script><script defer src="engine.js"></script><script defer src="app.js"></script><script defer src="studio.js"></script><link rel="stylesheet" href="studio.css"></head>
 <body>
 <header><nav><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#adf5cb"/><path d="M4 17h6l4-10 5 18 4-10h5" fill="none" stroke="#123b36" stroke-width="3" stroke-linejoin="round"/></svg> Relay</strong><span>Service operations</span><small>● &nbsp; Demo workspace</small></nav></header>
 <main>
-<div class="bar"><div><h1>Incident desk</h1><div id="date"></div></div><button id="add" class="primary">＋ New incident</button></div>
+<div class="tabs" id="tabs"><button>Overview</button><button>Runbooks</button><button>Capacity lab</button><button>Analytics</button></div>
+<div class="bar"><div><h1 id="title">Incident desk</h1><div id="date"></div></div><button id="add" class="primary">＋ New incident</button></div>
 <p id="warning" role="alert"></p>
-<section id="metrics" aria-label="Filter by metric"></section>
+<div id="desk"><section id="metrics" aria-label="Filter by metric"></section>
+<div class="grid">
+<section class="feature"><div class="bar"><small>TRIAGE PRIORITY</small><span id="clock"></span></div><h2 id="urgent"></h2><p id="context"></p><button id="review">Investigate →</button></section>
+<section class="panel plot"><div class="bar"><h2>Active by service</h2><button id="explore">Analytics ↗</button></div><div id="mix"></div></section></div>
 <section class="panel"><div class="bar"><h2>Incident queue <small id="count" aria-live="polite"></small></h2><button id="download">↓ Export CSV</button></div>
 <div class="filters"><input type="search" id="search" aria-label="Search incidents" placeholder="Search by ID, summary or owner…"><select id="status" aria-label="Status"></select><select id="priority" aria-label="Priority"></select><select id="sort" aria-label="Sort by"><option>SLA deadline</option><option>Newest first</option><option>Priority first</option></select><button id="clear">Clear</button></div>
 <table><thead><tr><th>Incident</th><th>Priority</th><th>Status</th><th>Owner</th><th>SLA target</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="empty" hidden>No incidents match. Try clearing the filters.</p></section>
+</div>
+<div id="books" hidden><section class="feature"><small>LOCAL RETRIEVAL · TF–IDF</small><h2>Find a recovery procedure</h2><p>Search by symptom, service or error code. Results include resolved cases from this workspace.</p><input id="query" type="search" aria-label="Search knowledge base" placeholder="Try 504 checkout timeout or VPN drops"></section><div id="results"></div></div>
+<div id="lab" hidden>
+<section class="feature"><small>MONTE CARLO · 1,000 TRIALS</small><h2>How many agents does this queue need?</h2><p>Compare the active backlog under different staffing levels. Each trial starts now with all agents available and no new arrivals. Remaining work follows an exponential distribution with the mean below.</p>
+<div class="controls"><label>Available agents<select id="agents"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+<label>Mean minutes per case<select id="mean"><option>15</option><option selected>30</option><option>60</option><option>90</option></select></label>
+<label>Queue policy<select id="policy"><option value="due">Earliest deadline</option><option value="priority">Highest priority</option><option value="created">Oldest first</option></select></label></div></section>
+<div id="simulation"></div></div>
+<div id="analytics" hidden></div>
 <footer>Fictional data · Changes stay in this browser <button id="reset">Reset demo</button></footer>
 </main>
 <dialog><form><div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Close">✕</button></div>
 <label>Summary<input name="summary" required pattern=".*\S.*" maxlength="100" placeholder="What went wrong?"></label>
-<div class="pair"><label>Service<select name="service"></select></label><label>Priority<select name="level"></select></label>
+<div id="assist"></div><div class="pair"><label>Service<select name="service"></select></label><label>Priority<select name="level"></select></label>
 <label>Owner<select name="owner"></select></label><label>Status<select name="stage"></select></label></div>
-<p id="due"></p><label><span id="noteLabel">Work note</span><textarea name="note" maxlength="500" rows="3"></textarea></label>
+<p id="due"></p><label><span id="noteLabel">Work note</span><textarea name="note" maxlength="1500" rows="3"></textarea></label>
 <p role="alert" id="error"></p><button class="primary">Save incident</button><section id="history"></section></form></dialog>
 </body></html>
+

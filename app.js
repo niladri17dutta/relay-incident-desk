@@ -56,6 +56,7 @@ function node(tag,text,style='') {
 }
 const overdue = t => !t.closed && deadline(t)<Date.now()
 function render() {
+  if(window.refreshStudio) window.refreshStudio()
   const filter=$('status').value
   const query=$('search').value.trim().toLowerCase()
   const matches=(t,name)=>name==='Overdue'?overdue(t):name==='All statuses'||t.stage===name
@@ -112,6 +113,7 @@ function openTicket(ticket) {
   $('history').replaceChildren(...(ticket?.history||[]).map(line=>node('p',line)))
   $('error').textContent=''
   updateDue()
+  assist()
   dialog.showModal()
 }
 form.onchange=updateDue
@@ -126,6 +128,7 @@ form.onsubmit=event=>{
   const ticket=editing || {id:'INC-'+(1041+tickets.length),created:now,history:[]}
   const changes=Object.keys(data).filter(k=>ticket[k]!==data[k]).map(k=>k+' → '+data[k])
   if(changes.length || note.trim()) ticket.history.unshift(entry(now,[changes.join(' · '),note.trim()].filter(Boolean).join('\n')))
+  if(data.stage==='Resolved' && ticket.stage!=='Resolved') ticket.resolution=note.trim()
   ticket.closed=data.stage==='Resolved' ? ticket.closed??now : null
   Object.assign(ticket,data)
   if(!editing) tickets.unshift(ticket)
@@ -158,3 +161,5 @@ $('download').onclick=()=>{
 }
 render()
 setInterval(()=>{ if(!dialog.open && !document.activeElement.closest('tbody,#metrics')) render() },30000)
+
+
