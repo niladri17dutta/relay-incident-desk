@@ -64,3 +64,23 @@ dialog button+button{margin-left:10px}
 .requestBox .red{color:#a2293b}
 .requestBox h3{overflow-wrap:anywhere}
 @media(max-width:600px){#workspace>.bar{flex-wrap:wrap}#add{white-space:normal}}
+#bell{position:relative;display:flex;align-items:center;background:#ffffff10;color:white;border-color:#527080;padding:8px}
+#bell:hover{background:#23506b}
+#unread{position:absolute;right:-8px;top:-8px;background:#fecc87;color:#152b39;border-radius:20px;font-size:11px;padding:2px 6px}
+#alerts .bar{margin-bottom:15px}
+.alertItem{display:block;text-align:left;width:100%;margin:7px 0;padding:14px;overflow-wrap:anywhere}
+.alertItem small,.customerBox small,.caseRow small{display:block;margin-top:4px}
+.alertItem.fresh{background:#e5f7f1;border-left:4px solid #088669}
+#toast{position:fixed;bottom:22px;right:4vw;z-index:5;max-width:92vw;background:#103b45;color:white;border:1px solid #78d8ad;box-shadow:0 8px 32px #152b3940;padding:18px}
+.highlight{outline:3px solid #12a580}
+.customerBox{padding:12px 15px;background:#ebf5f3;overflow-wrap:anywhere;border-radius:10px;margin-top:14px}
+.customerBox .roleChoice{margin:0}
+#customers>.filters{padding:20px 0 0}
+#findClient{flex:1;min-width:min(285px,100%)}
+.caseRow{border-top:1px solid #dce7ec;padding:18px 0 3px;margin-top:16px;overflow-wrap:anywhere}
+.caseRow h3{margin:9px 0 3px}
+.caseRow button{margin:14px 10px 0 0;color:#086c5a}
+.caseRow details{border-left:3px solid #a9dac8;padding-left:10px}
+.caseRow details p{margin:6px 0}
+#customers .stats .detail{padding:14px 20px}
+@media(max-width:610px){nav{gap:8px}#identity{max-width:24vw}#account{padding:7px}#bell{margin-left:auto}.tabs{justify-content:flex-start;column-gap:16px}}

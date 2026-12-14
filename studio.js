@@ -1,5 +1,5 @@
 'use strict'
-const views=['desk','books','lab','analytics','people','requests']
+const views=['desk','books','lab','analytics','people','requests','customers']
 let view=0
 const activeCases=()=>tickets.filter(t=>!t.closed).sort((a,b)=>deadline(a)-deadline(b))
 const percent=n=>Math.round(n*100)+'%'
@@ -39,7 +39,7 @@ function show(i){
     $(id).hidden=k!==i
     $('tabs').children[k].setAttribute('aria-pressed',k===i)
   })
-  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics','People & access','Incident requests'][i])
+  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics','People & access','Incident requests','Customers'][i])
   refreshStudio()
 }
 Array.from($('tabs').children).forEach((button,i)=>button.onclick=()=>show(i))
@@ -152,6 +152,7 @@ function analytics(){
 function refreshStudio(){
   if(view===4) return renderTeam()
   if(view===5) return renderRequests()
+  if(view===6) return renderCustomers()
   ;[overview,knowledge,simulate,analytics][view]()
 }
 show(0)

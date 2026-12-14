@@ -142,6 +142,67 @@ test('declines require a reason and do not create a ticket',async()=>{
   assert.equal(current.requests.find(r=>r.id===requestId).reason,'Duplicate')
   assert.equal(current.tickets.length,result.tickets.length)
 })
+test('decline notifies the requester and the inbox is private',async()=>{
+  const state=await call('state',{},admin)
+  const declined=state.requests.find(r=>r.status==='Declined')
+  const item=state.alerts.find(a=>a.target===declined.id)
+  assert.match(item.message,/declined/)
+  await call('read',{id:item.id},bob)
+  assert.equal((await call('inbox',{},admin)).alerts.find(a=>a.id===item.id).seen,0)
+  await call('read',{id:item.id},admin)
+  assert.equal((await call('inbox',{},admin)).alerts.find(a=>a.id===item.id).seen,1)
+  await call('inbox',{},'',401)
+})
+test('customer requests alert care, requester, distinct team lead and owner',async()=>{
+  const create=async username=>{
+    const {invite}=await call('invite',{username,display:username},admin)
+    return (await call('activate',{code:invite,password})).cookie
+  }
+  const agent=await create('agent')
+  const secondCare=await create('support')
+  await call('assignTeam',{username:'agent',team:'Payments'},admin)
+  await call('assignTeam',{username:'support',team:'Customer Care'},admin)
+  const payload={...ticket,summary:'Missing refund',details:'Seven days overdue',customerName:'Demo Customer',customerEmail:'DEMO@example.org',company:'Example',channel:'Phone'}
+  await call('request',{...payload,customerEmail:'invalid'},alice,400)
+  const state=await call('request',payload,alice)
+  const requestId=state.requests.find(r=>r.status==='Pending').id
+  const alertsFor=async (user,target)=>(await call('inbox',{},user)).alerts.filter(a=>a.target===target)
+  for(const user of [care,secondCare]) assert.equal((await alertsFor(user,requestId)).length,1)
+  assert.equal((await alertsFor(bob,requestId)).length,0)
+  const decision={requestId,team:'Payments',owner:'agent (@agent)'}
+  await call('approve',{...decision,owner:'Alice (@alice)'},care,403)
+  assert.equal((await alertsFor(alice,requestId)).length,0)
+  const review=await call('approve',decision,care)
+  const t=review.tickets.find(t=>t.requestId===requestId)
+  assert.equal(t.customer.email,'demo@example.org')
+  assert.equal((await alertsFor(alice,requestId)).length,1)
+  await call('approve',decision,care,409)
+  for(const user of [bob,agent]) assert.equal((await alertsFor(user,t.id)).length,1)
+  const contact={id:t.id,version:t.version,channel:'Phone',text:'Asked for a receipt',outcome:'Follow-up scheduled',due:'2027-01-10'}
+  await call('contact',contact,alice,403)
+  await call('contact',{...contact,due:'invalid'},agent,400)
+  await call('contact',contact,secondCare)
+  await call('contact',contact,agent,409)
+  const current=(await call('state',{},agent)).tickets.find(x=>x.id===t.id)
+  assert.equal(current.contacts[0].text,contact.text)
+  await call('ticket',{...current,stage:'Resolved',note:'Refund completed'},agent)
+  assert.ok((await alertsFor(care,t.id)).some(n=>n.message.includes('Resolved')))
+  await call('read',{all:true},agent)
+  assert.ok((await alertsFor(agent,t.id)).every(a=>a.seen===1))
+  const latest=(await call('state',{},admin)).tickets.find(x=>x.id===t.id)
+  const before=(await alertsFor(bob,t.id)).length
+  await call('ticket',{...latest,owner:'Bob (@bob)',note:'Verify'},admin)
+  assert.equal((await alertsFor(bob,t.id)).length,before+1)
+  assert.ok(!(await call('state',{},agent)).tickets.some(x=>x.id===t.id))
+})
+test('direct customer incident preserves contact and deduplicates lead-owner alerts',async()=>{
+  const result=await call('ticket',{...ticket,owner:'Bob (@bob)',team:'Payments',customerName:'Test',customerEmail:'test@example.org',channel:'Chat'},care)
+  const t=result.tickets.find(x=>x.customer?.email==='test@example.org')
+  const alerts=(await call('inbox',{},bob)).alerts.filter(a=>a.target===t.id)
+  assert.equal(alerts.length,1)
+  assert.ok(!JSON.stringify(alerts).includes('example.org'))
+  assert.ok(!(await call('state',{},alice)).tickets.some(x=>x.id===t.id))
+})
 test('reset revokes sessions and replaces the password',async()=>{
   const {invite}=await call('reset',{username:'bob'},admin)
   await call('state',{},bob,401)

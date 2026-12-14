@@ -28,14 +28,25 @@ async function membership(q,id){
 }
 const isCare=membership=>membership.team.toLowerCase()==='customer care'
 const validCategory=(service,level)=>['Payments','Identity','Network','Data platform','Workplace'].includes(service)&&['Critical','High','Medium','Low'].includes(level)
+const channels=['Email','Phone','Chat','Web','In person']
+function customerFrom(input){
+  const name=clean(input.customerName,80),email=clean(input.customerEmail,160).toLowerCase()
+  const company=clean(input.company,100),channel=clean(input.channel,20)
+  if(!name&&!email&&!company&&!channel) return null
+  check(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && channels.includes(channel),'Provide customer name, a valid email and contact channel.',400)
+  return {name,email,company,channel}
+}
+async function inbox(q,id){
+  return q('SELECT id,created,target,message,seen FROM relay_alerts WHERE recipient=? ORDER BY seen,created DESC,id DESC LIMIT 100',id)
+}
 async function snapshot(q,me){
   const admin=me.role==='admin'
   const mine=await membership(q,me.id)
   const teams=(await q('SELECT name FROM relay_teams ORDER BY name')).map(t=>t.name)
-  const rows=admin||mine.lead?await q('SELECT * FROM relay_cases'):
+  const rows=admin||mine.lead||isCare(mine)?await q('SELECT * FROM relay_cases'):
     await q('SELECT * FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
   const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
-    (mine.lead && JSON.parse(r.body).team===mine.team)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
+    (mine.lead && JSON.parse(r.body).team===mine.team)||(isCare(mine)&&JSON.parse(r.body).customer)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
   const people=(await q('SELECT p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person ORDER BY p.username'))
     .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && p.status==='active'))
     .map(p=>({...profile(p),lastSeen:admin?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
@@ -44,7 +55,7 @@ async function snapshot(q,me){
     await q('SELECT body FROM relay_requests WHERE requester=?',me.id))
     .map(r=>JSON.parse(r.body)).sort((a,b)=>b.created-a.created)
   const routing=isCare(mine)?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active'"):[]
-  return {me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing}
+  return {me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
 }
 
 async function dispatch(q,input,session,ip,bootstrap){
@@ -53,6 +64,18 @@ async function dispatch(q,input,session,ip,bootstrap){
   const username=clean(input.username,32).toLowerCase()
   const password=typeof input.password==='string' && input.password.length<=128?input.password:''
   const sessionId=hash(session)
+  async function notify(ids,target,message){
+    for(const recipient of new Set(ids.filter(Boolean))){
+      await q('INSERT INTO relay_alerts (id,recipient,created,target,message) VALUES (?,?,?,?,?)',token(),recipient,now,target,message)
+    }
+  }
+  async function careIds(){
+    return (await q("SELECT p.id FROM relay_people p JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND lower(r.team)='customer care'")).map(p=>p.id)
+  }
+  async function leadId(team){
+    const [lead]=await q("SELECT p.id FROM relay_people p JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND r.team=? AND r.leads=1",team)
+    return lead?.id
+  }
   async function log(actor,message){
     await q('INSERT INTO relay_events VALUES (?,?,?,?)',token(),now,label(actor),message)
   }
@@ -102,6 +125,13 @@ async function dispatch(q,input,session,ip,bootstrap){
   const [me]=await q("SELECT p.* FROM relay_people p JOIN relay_sessions s ON s.person=p.id WHERE s.digest=? AND s.expires>? AND p.status='active'",sessionId,now)
   check(me,'Sign in to continue.',401)
   const admin=me.role==='admin'
+  if(action==='inbox'||action==='read'){
+    if(action==='read'){
+      if(input.all===true) await q('UPDATE relay_alerts SET seen=1 WHERE recipient=? AND seen=0',me.id)
+      else await q('UPDATE relay_alerts SET seen=1 WHERE recipient=? AND id=?',me.id,clean(input.id,64))
+    }
+    return {data:{alerts:await inbox(q,me.id),user:me.id}}
+  }
   let invite
   if(action==='createTeam'){
     check(admin)
@@ -138,6 +168,7 @@ async function dispatch(q,input,session,ip,bootstrap){
         t.version++
         t.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nOwner moved teams. Returned to '+before.team+'.')
         await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(t),t.id)
+        await notify([await leadId(t.team)],t.id,'Incident returned to your queue')
       }
     }
     await log(me,label(person)+' → '+(team||'No team')+(lead?' · Lead':' · Member'))
@@ -170,6 +201,7 @@ async function dispatch(q,input,session,ip,bootstrap){
         ticket.version++
         ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nOwner removed. Returned to queue.')
         await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(ticket),ticket.id)
+        await notify([await leadId(ticket.team)],ticket.id,'Incident returned to your queue')
       }
       await log(me,'Removed '+label(person))
     } else {
@@ -177,6 +209,24 @@ async function dispatch(q,input,session,ip,bootstrap){
       await q("UPDATE relay_people SET status='pending',password_hash=NULL,invitation=?,expires=? WHERE id=?",hash(invite),now+24*hour,person.id)
       await log(me,(action==='invite'?'Invited ':'Reset access for ')+label(person))
     }
+  } else if(action==='contact'){
+    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
+    const mine=await membership(q,me.id)
+    const ticket=row && JSON.parse(row.body)
+    check(ticket?.customer && (admin||isCare(mine)||row.assignee===me.id||(mine.lead && mine.team===ticket.team)))
+    check(ticket.version===input.version,'This case changed. Refresh before logging the interaction.',409)
+    const text=clean(input.text,1000),channel=clean(input.channel,20),outcome=clean(input.outcome,40)
+    const due=clean(input.due,10)
+    check(text && channels.includes(channel) && ['Contacted','Waiting for customer','Follow-up scheduled','Customer confirmed resolution'].includes(outcome),'Provide valid interaction details.',400)
+    if(outcome==='Follow-up scheduled') check(/^\d{4}-\d{2}-\d{2}$/.test(due) && Number.isFinite(Date.parse(due)) && new Date(due).toISOString().slice(0,10)===due,'Choose a follow-up date.',400)
+    if(outcome==='Customer confirmed resolution') check(ticket.stage==='Resolved','Resolve the incident before confirming closure.',400)
+    ticket.contacts ||= []
+    ticket.contacts.unshift({at:now,actor:label(me),channel,text,outcome,due:outcome==='Follow-up scheduled'?due:''})
+    ticket.version++
+    ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nCustomer contact · '+channel+' · '+outcome)
+    await q('UPDATE relay_cases SET body=? WHERE id=?',JSON.stringify(ticket),ticket.id)
+    await log(me,'Logged customer contact for '+ticket.id)
+    await notify([row.assignee,await leadId(ticket.team)].filter(id=>id!==me.id),ticket.id,'Customer contact updated')
   } else if(action==='request'){
     const mine=await membership(q,me.id)
     check(!isCare(mine),'Customer Care can create incidents directly.')
@@ -184,8 +234,9 @@ async function dispatch(q,input,session,ip,bootstrap){
     const {service,level}=input
     check(summary && details && validCategory(service,level),'Enter a summary, impact, service and priority.',400)
     const request={id:'REQ-'+token().slice(0,10).toUpperCase(),created:now,requester:label(me),
-      summary,details,service,level,status:'Pending',team:mine.team}
+      summary,details,service,level,customer:customerFrom(input),status:'Pending',team:mine.team}
     await q('INSERT INTO relay_requests VALUES (?,?,?)',request.id,me.id,JSON.stringify(request))
+    await notify(await careIds(),request.id,'New incident request awaiting review')
     await log(me,'Requested incident '+request.id)
   } else if(['ticket','approve','decline'].includes(action)){
     const mine=await membership(q,me.id)
@@ -205,6 +256,7 @@ async function dispatch(q,input,session,ip,bootstrap){
         check(request.reason,'Explain why this request was declined.',400)
         request.status='Declined'
         await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(request),request.id)
+        await notify([requester],request.id,'Request declined · View reason')
         await log(me,'Declined '+request.id)
         return {data:await snapshot(q,me)}
       }
@@ -249,6 +301,9 @@ async function dispatch(q,input,session,ip,bootstrap){
     const error=validate(values,note,old?.stage)
     check(!error,error,400)
     const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:request?.requester||label(me)}
+    if(!row) ticket.customer=request?request.customer||null:customerFrom(input)
+    const previousTeam=ticket.team
+    const previousStage=ticket.stage
     const changed=Object.keys(values).filter(k=>ticket[k]!==values[k]).map(k=>k+' → '+values[k])
     check(changed.length||note,'Add a note or make a change.',400)
     if(stage==='Resolved' && !ticket.closed) ticket.resolution=note
@@ -261,12 +316,25 @@ async function dispatch(q,input,session,ip,bootstrap){
       request.ticketId=ticket.id
       request.assignedTeam=team
       await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(request),request.id)
+      await notify([requester],request.id,'Request approved · '+ticket.id)
       await log(me,'Approved '+request.id+' → '+ticket.id)
     }
     ticket.version++
     Object.assign(ticket,values)
     if(row) await q('UPDATE relay_cases SET assignee=?,body=? WHERE id=?',assignee,JSON.stringify(ticket),ticket.id)
     else await q('INSERT INTO relay_cases VALUES (?,?,?,?)',ticket.id,requester||me.id,assignee,JSON.stringify(ticket))
+    const recipients=new Map()
+    if(!row || previousTeam!==team || row.assignee!==assignee){
+      const lead=await leadId(team)
+      if(lead) recipients.set(lead,(!row||previousTeam!==team)?'New incident in your team':'Team assignment updated')
+      if(assignee && (!row||row.assignee!==assignee)) recipients.set(assignee,lead===assignee?'Team incident assigned to you':'Incident assigned to you')
+    }
+    if(row && previousStage!==stage){
+      const interested=[row.reporter,assignee,await leadId(team)]
+      if(ticket.customer && (stage==='Resolved'||previousStage==='Resolved')) interested.push(...await careIds())
+      for(const id of interested.filter(Boolean)) if(!recipients.has(id)) recipients.set(id,'Incident status · '+stage)
+    }
+    for(const [recipient,message] of recipients) await notify([recipient],ticket.id,message)
     await log(me,(row?'Updated ':'Created ')+ticket.id)
   } else check(action==='state','Unknown operation.',400)
   return {data:{...await snapshot(q,me),invite}}

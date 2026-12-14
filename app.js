@@ -43,7 +43,7 @@ function render() {
     return button
   }))
   visible=tickets.filter(t=>matches(t,filter) && (!$("teamFilter").value || (t.team||"-")===$("teamFilter").value) && (!$('priority').selectedIndex || t.level===$('priority').value)
-    && [t.id,t.summary,t.owner,t.service].join(' ').toLowerCase().includes(query))
+    && [t.id,t.summary,t.owner,t.service,t.customer?.name,t.customer?.email,t.customer?.company].join(' ').toLowerCase().includes(query))
   visible.sort((a,b)=>{
     switch ($('sort').selectedIndex) {
       case 1:return b.created-a.created
@@ -58,7 +58,7 @@ function render() {
     const row=document.createElement('tr')
     row.onclick=()=>openTicket(t)
     const cell=(...items)=>row.insertCell().append(...items)
-    cell(node('button',t.summary),node('small',t.id+' · '+t.service+' · '+(t.team||'No team')))
+    cell(node('button',t.summary),node('small',[t.id,t.customer?.name,t.service,t.team||'No team'].filter(Boolean).join(' · ')))
     cell(node('span',t.level,'badge '+['red','orange','blue','gray'][levels.indexOf(t.level)]))
     cell(node('span',t.stage,'badge '+['gray','blue','green'][stages.indexOf(t.stage)]))
     cell(t.owner)
@@ -119,7 +119,7 @@ $('download').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 render()
-setInterval(()=>{ if(workplace && view!==4 && view!==5 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
+setInterval(()=>{ if(workplace && view<4 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
 
 
 
