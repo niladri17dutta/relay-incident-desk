@@ -4,6 +4,12 @@
 
 A full-stack incident service with one administrator, invitation-only membership, shared tickets, retrieval-assisted triage and queue simulations. The public introduction offers sign-in and activation. All ticket views require authentication.
 
+## Incident intake
+
+Only active Customer Care members can create incidents directly. Other staff, including administrators and leads, submit **Request incident** with the service, priority and impact. The **Requests** tab shows their own decisions. Administrators can monitor all requests.
+
+Customer Care reviews pending requests oldest first. Approval routes one open incident to a receiving team with an optional owner. Its SLA starts on approval. The original requester can follow the linked ticket. Declining requires a reason. Requests and decisions are stored in PostgreSQL and refresh with the workspace.
+
 ## Roles and workflow
 
 - The administrator sees all incidents, owners, member states, analytics and recent activity. Under **People**, add a display name and unique username. Pass the one-time activation code privately to the member. Codes expire after 24 hours.
@@ -21,7 +27,7 @@ Use Node.js 24. Run npm test for the unit and HTTP integration suites. Run npm s
 
 Vercel runs build.js to copy only frontend assets into public/. The /api/relay Node function uses pg and a production-only DATABASE_URL from Neon PostgreSQL. For a separate deployment set RELAY_SETUP_HASH to the SHA-256 hex digest of a new cryptographically random 32-byte hex activation string. Keep the original string offline. The default project-specific digest only works before the first admin exists. Never commit an activation string or database URL.
 
-The storage adapter initializes seven SQL tables for people, sessions, cases, activity throttling, teams and membership. A workspace transaction lock serializes changes for a small team. Passwords use salted scrypt. The API checks roles, ticket visibility and session validity on every private request. Production cookies are Secure, HttpOnly and SameSite=Strict and expire after eight hours. GET /api/relay reports database readiness without returning user data.
+The storage adapter initializes eight SQL tables for people, sessions, cases, activity throttling, teams, requests and membership. A workspace transaction lock serializes changes for a small team. Passwords use salted scrypt. The API checks roles, ticket visibility and session validity on every private request. Production cookies are Secure, HttpOnly and SameSite=Strict and expire after eight hours. GET /api/relay reports database readiness without returning user data.
 
 This portfolio implementation targets small teams. The server returns a complete authorized snapshot, stores ticket history in each case and serializes transactions. Larger deployments would need pagination, narrower locking, monitoring, managed identity and tested recovery. There is no automated email delivery or self-service administrator recovery. Use fictional data for evaluation.
 

@@ -1,5 +1,5 @@
 'use strict'
-const views=['desk','books','lab','analytics','people']
+const views=['desk','books','lab','analytics','people','requests']
 let view=0
 const activeCases=()=>tickets.filter(t=>!t.closed).sort((a,b)=>deadline(a)-deadline(b))
 const percent=n=>Math.round(n*100)+'%'
@@ -39,7 +39,7 @@ function show(i){
     $(id).hidden=k!==i
     $('tabs').children[k].setAttribute('aria-pressed',k===i)
   })
-  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics','People & access'][i])
+  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics','People & access','Incident requests'][i])
   refreshStudio()
 }
 Array.from($('tabs').children).forEach((button,i)=>button.onclick=()=>show(i))
@@ -48,7 +48,7 @@ function overview(){
   const active=activeCases(),first=active[0]
   $('review').hidden=!first
   setText('urgent',first?.summary||'All incidents resolved')
-  setText('context',first?[first.id,first.service,first.owner].join('   /   '):'Create an incident to start a new queue.')
+  setText('context',first?[first.id,first.service,first.owner].join('   /   '):'No active incidents in your queue.')
   setText('clock',first?sla(first):'')
   $('review').onclick=()=>openTicket(first)
   $('mix').replaceChildren(...services.map(service=>{
@@ -151,6 +151,7 @@ function analytics(){
 }
 function refreshStudio(){
   if(view===4) return renderTeam()
+  if(view===5) return renderRequests()
   ;[overview,knowledge,simulate,analytics][view]()
 }
 show(0)

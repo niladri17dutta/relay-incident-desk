@@ -21,7 +21,10 @@ function applyState(data){
   if(workplace && workplace.me.id!==data.me.id){location.reload();return}
   const first=!workplace
   revision++
-  workplace={me:data.me,people:data.people,events:data.events,teams:data.teams}
+  workplace={me:data.me,people:data.people,events:data.events,teams:data.teams,requests:data.requests,routing:data.routing}
+  const pending=data.requests.filter(r=>r.status==='Pending').length
+  setText('requestsTab','Requests'+(pending?' ('+pending+')':''))
+  setText('add',data.me.care?'＋ New incident':'＋ Request incident')
   const admin=data.me.role==='admin'
   tickets=data.tickets
   owners.splice(0,owners.length,'Unassigned',...data.people.filter(p=>p.status==='active').map(accountName))
@@ -49,12 +52,12 @@ function applyState(data){
   }else render()
 }
 async function sync(){
-  if(loading || dialog.open || access.open || $('invitation').open) return
+  if(loading || document.querySelector('dialog[open]') || dialog.open || access.open || $('invitation').open) return
   const start=revision
   loading=true
   try{
     const data=await api('state')
-    if(start===revision && !dialog.open && !access.open && !($('people').contains(document.activeElement))) applyState(data)
+    if(start===revision && !document.querySelector('dialog[open]') && !dialog.open && !access.open && !($('people').contains(document.activeElement))) applyState(data)
   }catch(error){setText('warning',error.message)}
   finally{loading=false}
 }
@@ -62,15 +65,16 @@ function prepareEditor(ticket){
   const me=workplace.me
   const admin=me.role==='admin'
   const team=ticket?ticket.team||'':me.team
-  const manages=admin||(me.lead && me.team===team)
+  const intake=!ticket && me.care
+  const manages=admin||intake||(me.lead && me.team===team)
   const notesOnly=!manages && ticket && ticket.owner!==accountName(me)
   fields.team.replaceChildren(new Option('No team',''))
   options(fields.team,workplace.teams)
   fields.team.value=team
-  fields.team.disabled=!admin
+  fields.team.disabled=!admin && !intake
   function populate(){
     const selected=fields.team.value
-    const eligible=workplace.people.filter(p=>p.status==='active' &&
+    const eligible=intake?workplace.routing.filter(p=>!selected||p.team===selected):workplace.people.filter(p=>p.status==='active' &&
       (manages?(!selected||p.team===selected):p.id===me.id))
     fields.owner.replaceChildren(new Option('Unassigned','Unassigned'))
     options(fields.owner,eligible.map(accountName))
@@ -305,3 +309,98 @@ setInterval(()=>{
   if(workplace && !document.hidden && !document.querySelector('dialog[open]') && !Array.from($('people').querySelectorAll('input')).some(el=>el.value)) sync()
 },60000)
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload()})
+
+function requestEditor(request=null,decline=false){
+  const box=node('dialog','','requestBox')
+  const editor=node('form')
+  const title=request?(decline?'Decline request':'Approve and route'):'Request an incident'
+  const failure=node('p','','red')
+  failure.setAttribute('role','alert')
+  const submit=node('button',request?(decline?'Decline request':'Approve & create incident'):'Send to Customer Care','primary')
+  const close=action('Cancel',()=>box.close())
+  editor.append(node('h2',title))
+  function field(type,name,text,values){
+    const wrap=node('label',text)
+    const control=node(type)
+    control.name=name
+    control.required=true
+    if(values) options(control,values)
+    wrap.append(control)
+    editor.append(wrap)
+    return control
+  }
+  if(!request){
+    editor.append(node('p','Customer Care will review your request before an incident enters the queue.'))
+    field('input','summary','Summary').maxLength=100
+    field('select','service','Service',services)
+    field('select','level','Requested priority',levels).value='Medium'
+    const details=field('textarea','details','What happened and who is affected?')
+    details.rows=5
+    details.maxLength=1500
+  }else{
+    editor.append(node('p',request.id+' · '+request.requester),node('h3',request.summary),node('p',request.details))
+    if(decline){
+      const why=field('textarea','reason','Reason shared with the requester')
+      why.maxLength=600
+      why.rows=4
+    }else{
+      const team=field('select','team','Receiving team',workplace.teams)
+      team.value=request.team||workplace.me.team
+      const owner=field('select','owner','Assign to')
+      team.onchange=()=>{
+        owner.replaceChildren(new Option('Unassigned','Unassigned'))
+        options(owner,workplace.routing.filter(p=>p.team===team.value).map(accountName))
+      }
+      team.onchange()
+      editor.append(node('p','The incident will open with the requested priority. Its SLA starts on approval.'))
+    }
+  }
+  editor.append(failure,submit,close)
+  editor.onsubmit=async e=>{
+    e.preventDefault()
+    submit.disabled=close.disabled=true
+    try{
+      const operation=request?(decline?'decline':'approve'):'request'
+      const state=await api(operation,{...Object.fromEntries(new FormData(editor)),requestId:request?.id})
+      box.close()
+      applyState(state)
+      show(5)
+    }catch(error){failure.textContent=error.message}
+    finally{submit.disabled=close.disabled=false}
+  }
+  box.append(editor)
+  box.onclose=()=>box.remove()
+  document.body.append(box)
+  box.showModal()
+}
+
+function renderRequests(){
+  const {me,requests}=workplace
+  const inbox=$('requests')
+  const description=me.care?'Review incoming requests. Approve to open an incident, or decline with a reason.':
+    me.role==='admin'?'All workplace requests. Customer Care reviews and routes each submission.':
+    'Track your submissions to Customer Care. Approved requests include the incident number.'
+  inbox.replaceChildren(node('p',description,'requestIntro'))
+  const pending=requests.filter(r=>r.status==='Pending').reverse()
+  const decided=requests.filter(r=>r.status!=='Pending').sort((a,b)=>b.reviewed-a.reviewed)
+  for(const [title,list] of [['Awaiting review',pending],['Decision history',decided]]){
+    inbox.append(node('h2',title+' · '+list.length))
+    if(!list.length) inbox.append(node('p',title==='Awaiting review'?'No pending requests.':'No decisions yet.','requestIntro'))
+    for(const r of list){
+      const item=card(r.summary,node('small',[r.id,r.requester,r.team,r.service,r.level,new Date(r.created).toLocaleString()].filter(Boolean).join(' · ')),node('p',r.details))
+      item.prepend(node('span',r.status,'badge '+({Pending:'orange',Approved:'green',Declined:'red'})[r.status]))
+      if(r.status==='Pending' && me.care){
+        if(r.requester===accountName(me)) item.append(node('p','Another Customer Care member must review this request.'))
+        else item.append(action('Review & approve',()=>requestEditor(r)),action('Decline',()=>requestEditor(r,true)))
+      }else if(r.reviewed){
+        item.append(node('p',r.reviewer+' · '+new Date(r.reviewed).toLocaleString()))
+        if(r.reason) item.append(node('p','Reason · '+r.reason))
+        if(r.ticketId){
+          const linked=tickets.find(t=>t.id===r.ticketId)
+          item.append(linked?action('Open '+r.ticketId+' →',()=>openTicket(linked)):node('p',r.ticketId+' · Routed to '+r.assignedTeam))
+        }
+      }
+      inbox.append(item)
+    }
+  }
+}

@@ -104,7 +104,7 @@ form.onsubmit=async event=>{
   data.team=fields.team.value
   return submitTicket({...data,note,id:editing?.id,version:editing?.version})
 }
-$('add').onclick=()=>openTicket(null)
+$('add').onclick=()=>workplace.me.care?openTicket(null):requestEditor()
 $('close').onclick=()=>dialog.close()
 $('clear').onclick=()=>clearFilters()
 for(const id of ['status','priority','sort','search','teamFilter']) $(id).oninput=render
@@ -119,7 +119,7 @@ $('download').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 render()
-setInterval(()=>{ if(workplace && view!==4 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
+setInterval(()=>{ if(workplace && view!==4 && view!==5 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
 
 
 

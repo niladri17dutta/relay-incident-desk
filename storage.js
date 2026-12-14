@@ -7,6 +7,8 @@ const schema=[
   'CREATE UNIQUE INDEX IF NOT EXISTS relay_one_lead ON relay_roster(team) WHERE leads=1',
   'CREATE TABLE IF NOT EXISTS relay_sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES relay_people(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_cases (id TEXT PRIMARY KEY, reporter TEXT REFERENCES relay_people(id), assignee TEXT REFERENCES relay_people(id), body TEXT NOT NULL)',
+  "INSERT INTO relay_teams SELECT 'Customer Care' WHERE NOT EXISTS (SELECT 1 FROM relay_teams WHERE lower(name)='customer care')",
+  'CREATE TABLE IF NOT EXISTS relay_requests (id TEXT PRIMARY KEY, requester TEXT NOT NULL REFERENCES relay_people(id), body TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_events (id TEXT PRIMARY KEY, at_ms BIGINT NOT NULL, actor TEXT NOT NULL, message TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_attempts (bucket TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires BIGINT NOT NULL)'
 ]

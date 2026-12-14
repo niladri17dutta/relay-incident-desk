@@ -26,6 +26,8 @@ async function membership(q,id){
   const [r]=await q('SELECT team,leads FROM relay_roster WHERE person=?',id)
   return {team:r?.team||'',lead:r?.leads===1}
 }
+const isCare=membership=>membership.team.toLowerCase()==='customer care'
+const validCategory=(service,level)=>['Payments','Identity','Network','Data platform','Workplace'].includes(service)&&['Critical','High','Medium','Low'].includes(level)
 async function snapshot(q,me){
   const admin=me.role==='admin'
   const mine=await membership(q,me.id)
@@ -38,7 +40,11 @@ async function snapshot(q,me){
     .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && p.status==='active'))
     .map(p=>({...profile(p),lastSeen:admin?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
   const events=admin?await q('SELECT actor,message,at_ms FROM relay_events ORDER BY at_ms DESC LIMIT 200'):[]
-  return {me:{...profile(me),...mine},teams,people,events,tickets}
+  const requests=(admin||isCare(mine)?await q('SELECT body FROM relay_requests'):
+    await q('SELECT body FROM relay_requests WHERE requester=?',me.id))
+    .map(r=>JSON.parse(r.body)).sort((a,b)=>b.created-a.created)
+  const routing=isCare(mine)?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active'"):[]
+  return {me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing}
 }
 
 async function dispatch(q,input,session,ip,bootstrap){
@@ -171,22 +177,55 @@ async function dispatch(q,input,session,ip,bootstrap){
       await q("UPDATE relay_people SET status='pending',password_hash=NULL,invitation=?,expires=? WHERE id=?",hash(invite),now+24*hour,person.id)
       await log(me,(action==='invite'?'Invited ':'Reset access for ')+label(person))
     }
-  } else if(action==='ticket'){
+  } else if(action==='request'){
+    const mine=await membership(q,me.id)
+    check(!isCare(mine),'Customer Care can create incidents directly.')
+    const summary=clean(input.summary,100),details=clean(input.details,1500)
+    const {service,level}=input
+    check(summary && details && validCategory(service,level),'Enter a summary, impact, service and priority.',400)
+    const request={id:'REQ-'+token().slice(0,10).toUpperCase(),created:now,requester:label(me),
+      summary,details,service,level,status:'Pending',team:mine.team}
+    await q('INSERT INTO relay_requests VALUES (?,?,?)',request.id,me.id,JSON.stringify(request))
+    await log(me,'Requested incident '+request.id)
+  } else if(['ticket','approve','decline'].includes(action)){
+    const mine=await membership(q,me.id)
+    let request,requester
+    if(action!=='ticket'){
+      check(isCare(mine),'Only Customer Care can review requests.')
+      const [record]=await q('SELECT * FROM relay_requests WHERE id=?',clean(input.requestId,60))
+      check(record,'Request unavailable.',404)
+      request=JSON.parse(record.body)
+      requester=record.requester
+      check(request.status==='Pending','This request has already been reviewed. Refresh the queue.',409)
+      check(requester!==me.id,'Another Customer Care member must review your request.')
+      request.reviewer=label(me)
+      request.reviewed=now
+      request.reason=clean(input.reason,600)
+      if(action==='decline'){
+        check(request.reason,'Explain why this request was declined.',400)
+        request.status='Declined'
+        await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(request),request.id)
+        await log(me,'Declined '+request.id)
+        return {data:await snapshot(q,me)}
+      }
+      input={summary:request.summary,service:request.service,level:request.level,stage:'Open',
+        team:clean(input.team,40),owner:clean(input.owner,100)||'Unassigned',note:request.details}
+      check(input.team,'Select a receiving team.',400)
+    }
     const id=clean(input.id,60)
     const [row]=id?await q('SELECT * FROM relay_cases WHERE id=?',id):[]
     check(!id||row,'Ticket unavailable.',404)
     const old=row?JSON.parse(row.body):null
-    const mine=await membership(q,me.id)
+    check(row||isCare(mine),'Only Customer Care can create incidents. Submit a request instead.')
     const team=input.team===undefined?(old?old.team||'':mine.team):clean(input.team,40)
     check(!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Unknown team.',400)
-    if(!admin) check(team===(old?old.team||'':mine.team),'Only administrators can change team routing.')
-    const manages=admin||(mine.lead && team===mine.team)
+    if(!admin && row) check(team===(old?old.team||'':mine.team),'Only administrators can change team routing.')
+    const manages=admin||(!row && isCare(mine))||(mine.lead && team===mine.team)
     check(!row||manages||row.reporter===me.id||row.assignee===me.id)
     check(!old||old.version===input.version,'Ticket changed. Close the editor and refresh.',409)
     const summary=clean(input.summary,100),note=clean(input.note,1500)
     const {service,level,stage}=input
-    check(['Payments','Identity','Network','Data platform','Workplace'].includes(service)&&
-      ['Critical','High','Medium','Low'].includes(level)&&['Open','In progress','Resolved'].includes(stage),'Invalid ticket fields.',400)
+    check(validCategory(service,level)&&['Open','In progress','Resolved'].includes(stage),'Invalid ticket fields.',400)
     let owner=clean(input.owner,100)
     let assignee=null
     if(!manages){
@@ -209,16 +248,25 @@ async function dispatch(q,input,session,ip,bootstrap){
     const values={summary,service,level,stage,owner,team}
     const error=validate(values,note,old?.stage)
     check(!error,error,400)
-    const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:label(me)}
+    const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:request?.requester||label(me)}
     const changed=Object.keys(values).filter(k=>ticket[k]!==values[k]).map(k=>k+' → '+values[k])
     check(changed.length||note,'Add a note or make a change.',400)
     if(stage==='Resolved' && !ticket.closed) ticket.resolution=note
     ticket.closed=stage==='Resolved'?ticket.closed||now:null
     ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\n'+[changed.join(' · '),note].filter(Boolean).join('\n'))
+    if(request){
+      ticket.requestId=request.id
+      ticket.history.push('Approved from '+request.id+' · Requested by '+request.requester)
+      request.status='Approved'
+      request.ticketId=ticket.id
+      request.assignedTeam=team
+      await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(request),request.id)
+      await log(me,'Approved '+request.id+' → '+ticket.id)
+    }
     ticket.version++
     Object.assign(ticket,values)
     if(row) await q('UPDATE relay_cases SET assignee=?,body=? WHERE id=?',assignee,JSON.stringify(ticket),ticket.id)
-    else await q('INSERT INTO relay_cases VALUES (?,?,?,?)',ticket.id,me.id,assignee,JSON.stringify(ticket))
+    else await q('INSERT INTO relay_cases VALUES (?,?,?,?)',ticket.id,requester||me.id,assignee,JSON.stringify(ticket))
     await log(me,(row?'Updated ':'Created ')+ticket.id)
   } else check(action==='state','Unknown operation.',400)
   return {data:{...await snapshot(q,me),invite}}

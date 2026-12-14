@@ -22,7 +22,7 @@ async function call(action,body={},cookie='',expected=200,origin=base){
   assert.ok(!JSON.stringify(data).includes('password_hash'))
   return {...data,cookie:response.headers.get('set-cookie')?.split(';')[0]}
 }
-let admin,alice,bob,id
+let admin,alice,bob,care,id
 const ticket={summary:'Gateway timeout',stage:'In progress',level:'High',service:'Payments',owner:'Alice (@alice)',note:'Investigating'}
 test('anonymous and cross-origin access denied',async()=>{
   await call('state',{},'',401)
@@ -44,6 +44,8 @@ test('independent accounts and single-use invitations',async()=>{
   }
   alice=await join('alice','Alice')
   bob=await join('bob','Bob')
+  care=await join('care','Care')
+  await call('assignTeam',{username:'care',team:'Customer Care'},admin)
   await call('invite',{username:'alice',display:'Another'},admin,409)
 })
 test('only admin can manage people and see audit',async()=>{
@@ -56,7 +58,7 @@ test('only admin can manage people and see audit',async()=>{
   assert.ok((await call('state',{},admin)).events.length>0)
 })
 test('members cannot read, update or reassign outside their scope',async()=>{
-  id=(await call('ticket',ticket,admin)).tickets[0].id
+  id=(await call('ticket',{...ticket,team:''},care)).tickets[0].id
   assert.equal((await call('state',{},bob)).tickets.length,0)
   assert.equal((await call('state',{},alice)).tickets.length,1)
   await call('ticket',{...ticket,id,version:1},bob,403)
@@ -81,7 +83,7 @@ test('only admins can create teams or appoint leads',async()=>{
 })
 test('lead can manage a routed queue but cannot assign outside it',async()=>{
   const payload={...ticket,owner:'Unassigned',stage:'Open',team:'Frontend'}
-  const {tickets}=await call('ticket',payload,admin)
+  const {tickets}=await call('ticket',payload,care)
   const item=tickets.find(t=>t.team==='Frontend')
   assert.equal((await call('state',{},bob)).tickets.length,1)
   const change={...payload,id:item.id,version:1}
@@ -97,6 +99,48 @@ test('lead can manage a routed queue but cannot assign outside it',async()=>{
   const queue=await call('state',{},alice)
   assert.equal(queue.tickets.find(t=>t.id===item.id).owner,'Unassigned')
   await call('assignTeam',{username:'alice',team:''},admin)
+})
+test('direct intake is limited to Customer Care even for administrators and leads',async()=>{
+  for(const user of [alice,bob,admin]) await call('ticket',{...ticket,team:'Customer Care'},user,403)
+  await call('assignTeam',{username:'bob',team:'Payments',lead:true},admin)
+  await call('ticket',{...ticket,team:'Payments'},bob,403)
+  await call('request',{...ticket,details:'Impact'},care,403)
+  const state=await call('ticket',{...ticket,team:'Payments',owner:'Bob (@bob)'},care)
+  assert.ok(state.tickets.some(t=>t.owner==='Bob (@bob)'))
+})
+test('request is private, approval is atomic and the original reporter retains access',async()=>{
+  const body={...ticket,summary:'Payment retries',details:'Several customers affected'}
+  const initial=await call('state',{},alice)
+  const after=await call('request',body,alice)
+  const requestId=after.requests[0].id
+  assert.equal(after.tickets.length,initial.tickets.length)
+  assert.equal((await call('state',{},bob)).requests.length,0)
+  assert.equal((await call('state',{},care)).requests[0].id,requestId)
+  const decision={requestId,team:'Payments',owner:'Bob (@bob)'}
+  for(const actor of [admin,bob,alice]) await call('approve',decision,actor,403)
+  await call('approve',{...decision,owner:ticket.owner},care,403)
+  assert.equal((await call('state',{},alice)).requests[0].status,'Pending')
+  await call('approve',decision,care)
+  await call('approve',decision,care,409)
+  await call('decline',{requestId,reason:'late'},care,409)
+  const result=await call('state',{},alice)
+  const linked=result.tickets.filter(t=>t.requestId===requestId)
+  assert.equal(linked.length,1)
+  assert.equal(linked[0].id,result.requests[0].ticketId)
+  assert.equal(linked[0].reporter,'Alice (@alice)')
+  assert.equal(linked[0].stage,'Open')
+  assert.ok(linked[0].history.join(' ').includes(body.details))
+  assert.ok((await call('state',{},bob)).tickets.some(t=>t.id===linked[0].id))
+})
+test('declines require a reason and do not create a ticket',async()=>{
+  const result=await call('request',{...ticket,details:'Check this issue'},admin)
+  const requestId=result.requests.find(r=>r.status==='Pending').id
+  await call('decline',{requestId},care,400)
+  await call('decline',{requestId,reason:'Duplicate'},bob,403)
+  await call('decline',{requestId,reason:'Duplicate'},care)
+  const current=await call('state',{},admin)
+  assert.equal(current.requests.find(r=>r.id===requestId).reason,'Duplicate')
+  assert.equal(current.tickets.length,result.tickets.length)
 })
 test('reset revokes sessions and replaces the password',async()=>{
   const {invite}=await call('reset',{username:'bob'},admin)

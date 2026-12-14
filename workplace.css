@@ -55,3 +55,12 @@ dialog button+button{margin-left:10px}
 #people .actions button:first-child{color:#076f59}
 @media(max-width:850px){.intro{grid-template-columns:1.25fr 1fr;gap:10px}.benefits{gap:18px}.pitch p{font-size:15px}}
 @media(max-width:670px){.intro,.benefits{grid-template-columns:1fr}.routing{max-height:200px}.intro{padding:42px 0 16px}.entry button{padding:12px}.benefits{padding-top:20px}}
+#requests h2{margin:22px 0 10px}
+#requests .detail h2{margin:6px 0}
+#requests .detail p,.requestBox p{white-space:pre-wrap;overflow-wrap:anywhere}
+#requests .detail button,.requestBox button{margin:15px 10px 0 0}
+#requests .detail button:first-of-type{color:#00674e;background:#dcf7eb}
+.requestIntro,.requestBox p{margin:14px 0;color:#526778}
+.requestBox .red{color:#a2293b}
+.requestBox h3{overflow-wrap:anywhere}
+@media(max-width:600px){#workspace>.bar{flex-wrap:wrap}#add{white-space:normal}}
