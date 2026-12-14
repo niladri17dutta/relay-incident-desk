@@ -1,5 +1,5 @@
 'use strict'
-const views=['desk','books','lab','analytics']
+const views=['desk','books','lab','analytics','people']
 let view=0
 const activeCases=()=>tickets.filter(t=>!t.closed).sort((a,b)=>deadline(a)-deadline(b))
 const percent=n=>Math.round(n*100)+'%'
@@ -39,7 +39,7 @@ function show(i){
     $(id).hidden=k!==i
     $('tabs').children[k].setAttribute('aria-pressed',k===i)
   })
-  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics'][i])
+  setText('title',['Incident desk','Knowledge base','Capacity lab','Service analytics','People & access'][i])
   refreshStudio()
 }
 Array.from($('tabs').children).forEach((button,i)=>button.onclick=()=>show(i))
@@ -84,7 +84,7 @@ function assist(){
   const candidates=indexCases(corpus())(query)
   const best=candidates[0]
   target.replaceChildren()
-  if(!query.trim()) return
+  if(!query.trim() || fields.summary.disabled) return
   const suggestion=route(candidates)
   target.append(node('b',suggestion?'Suggested service · '+suggestion:'Manual review · weak or ambiguous match'))
   if(suggestion && fields.service.value!==suggestion){
@@ -150,6 +150,7 @@ function analytics(){
   })))
 }
 function refreshStudio(){
+  if(view===4) return renderTeam()
   ;[overview,knowledge,simulate,analytics][view]()
 }
 show(0)
@@ -168,4 +169,5 @@ function benchmark(){
   }
   return report
 }
+
 

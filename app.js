@@ -1,13 +1,13 @@
 'use strict'
 const $ = id => document.getElementById(id)
-const form = document.querySelector('form')
+const form = document.querySelector('#ticketForm')
 const dialog = document.querySelector('dialog')
 const fields = form.elements
 const owners = ['Unassigned','Asha Rao','Kabir Shah','Maya Roy','Dev Kumar']
 const services = ['Payments','Identity','Network','Data platform','Workplace']
 const key = 'relay.incidents.v1'
 const metrics = ['All incidents','In progress','Overdue','Resolved']
-let visible, editing
+let visible, editing, workplace=null
 
 function seed() {
   const samples = [
@@ -107,6 +107,7 @@ function updateDue() {
 function openTicket(ticket) {
   editing=ticket
   form.reset()
+  if(workplace) prepareEditor(ticket)
   fields.level.value='Medium'
   if(ticket) for(const name of ['summary','service','owner','stage','level']) fields[name].value=ticket[name]
   $('heading').textContent=ticket?.id || 'New incident'
@@ -117,13 +118,15 @@ function openTicket(ticket) {
   dialog.showModal()
 }
 form.onchange=updateDue
-form.onsubmit=event=>{
+form.onsubmit=async event=>{
   event.preventDefault()
   const {note,...data}=Object.fromEntries(new FormData(form))
+  for(const k of ['summary','service','owner','stage','level']) data[k]=fields[k].value
   data.summary=data.summary.trim()
   const error=validate(data,note,editing?.stage)
   $('error').textContent=error
   if(error) return
+  if(workplace) return submitTicket({...data,note,id:editing?.id,version:editing?.version})
   const now=Date.now()
   const ticket=editing || {id:'INC-'+(1041+tickets.length),created:now,history:[]}
   const changes=Object.keys(data).filter(k=>ticket[k]!==data[k]).map(k=>k+' → '+data[k])
@@ -141,6 +144,7 @@ $('add').onclick=()=>openTicket(null)
 $('close').onclick=()=>dialog.close()
 $('clear').onclick=()=>clearFilters()
 $('reset').onclick=()=>{
+  if(workplace) return
   if(confirm('Replace all local incidents and notes with fresh demo data?')) {
     tickets=seed()
     save()
@@ -161,5 +165,6 @@ $('download').onclick=()=>{
 }
 render()
 setInterval(()=>{ if(!dialog.open && !document.activeElement.closest('tbody,#metrics')) render() },30000)
+
 
 
