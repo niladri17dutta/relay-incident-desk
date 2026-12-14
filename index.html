@@ -6,9 +6,9 @@
 <body>
 <header><nav><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#adf5cb"/><path d="M4 17h6l4-10 5 18 4-10h5" fill="none" stroke="#123b36" stroke-width="3" stroke-linejoin="round"/></svg> Relay</strong><span>Customer support</span><small id="identity"></small><button id="bell" hidden aria-label="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 9h18c0-3-3-3-3-9M10 21h4"/></svg><b id="unread" hidden></b></button><button id="account">Sign in</button></nav></header>
 <section id="welcome" aria-labelledby="introTitle">
-<div class="intro"><div class="pitch"><small>RELAY &nbsp; / &nbsp; CUSTOMER SUPPORT</small>
+<div class="intro"><div class="pitch"><small>RELAY &nbsp; / &nbsp; MULTI-COMPANY SUPPORT</small>
 <h1 id="introTitle">From first contact<br>to <em>resolution.</em></h1>
-<p>Track customer problems from the first conversation through team handoffs, resolution and follow-up.</p>
+<p>Give each company its own support desk. Follow complaints across teams, review responses and reuse proven solutions.</p>
 <div class="entry"><button id="enter">Sign in to Relay &nbsp; →</button><button id="join">Activate account</button></div>
 <p id="notice" role="status"></p></div>
 <svg class="routing" viewBox="0 0 440 350" aria-hidden="true">
@@ -22,11 +22,12 @@
 <path d="M45 161V177M45 187V188" stroke="#ffbc79" stroke-width="5"/>
 <path d="M370 49L361 57L370 65M392 49L401 57L392 65M384 45L378 69M363 167H399V183H363ZM363 174H399M367 293L377 303L395 283" stroke="#a5f3d3" stroke-width="3"/></g></svg></div>
 <div class="benefits"><article><b>01 / Team queues</b><p>Assign an owner and keep handoffs visible to the team lead.</p></article><article><b>02 / Recovery guides</b><p>Search runbooks and learn from incidents your team has resolved.</p></article><article><b>03 / Capacity planning</b><p>Compare staffing scenarios and see which deadlines are at risk.</p></article></div></section>
+<main hidden id="platform"><div class="bar"><div><small>PLATFORM ADMINISTRATION</small><h1>Client companies</h1></div><button class="primary" id="onboard">＋ Onboard company</button></div><p id="platformError" role="alert"></p><div id="companyList"></div></main>
 <main hidden id="workspace">
 <div class="tabs" id="tabs"><button>Overview</button><button>Runbooks</button><button>Capacity lab</button><button>Analytics</button><button id="teamTab" hidden>People</button><button id="requestsTab">Requests</button><button>Customers</button></div>
 <div class="bar"><div><h1 id="title">Incident desk</h1><div id="date"></div></div><button id="add" class="primary">＋ Request incident</button></div>
 <div id="scope" hidden><span id="scopeText"></span><button id="sync">Refresh</button></div><p id="warning" role="alert"></p>
-<div id="desk"><section id="metrics" aria-label="Filter by metric"></section>
+<div id="desk"><div id="incoming"></div><section id="metrics" aria-label="Filter by metric"></section>
 <div class="grid">
 <section class="feature"><div class="bar"><small>TRIAGE PRIORITY</small><span id="clock"></span></div><h2 id="urgent"></h2><p id="context"></p><button id="review">Investigate →</button></section>
 <section class="panel plot"><div class="bar"><h2>Active by service</h2><button id="explore">Analytics ↗</button></div><div id="mix"></div></section></div>
@@ -35,7 +36,7 @@
 <table><thead><tr><th>Incident</th><th>Priority</th><th>Status</th><th>Owner</th><th>SLA target</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="empty" hidden>No matching tickets. Clear filters or check Requests for pending decisions.</p></section>
 </div>
-<div id="books" hidden><section class="feature"><small>LOCAL RETRIEVAL · TF–IDF</small><h2>Find a recovery procedure</h2><p>Search by symptom, service or error code. Results include resolved cases from this workspace.</p><input id="query" type="search" aria-label="Search knowledge base" placeholder="Try 504 checkout timeout or VPN drops"></section><div id="results"></div></div>
+<div id="books" hidden><section class="feature"><small>LOCAL RETRIEVAL · TF–IDF</small><h2>Find a recovery procedure</h2><p>Search complaints, resolution notes and guides published by your company’s team leads.</p><input id="query" type="search" aria-label="Search knowledge base" placeholder="Try 504 checkout timeout or VPN drops"></section><div id="results"></div></div>
 <div id="lab" hidden>
 <section class="feature"><small>MONTE CARLO · 1,000 TRIALS</small><h2>How many agents does this queue need?</h2><p>Compare the active backlog under different staffing levels. Each trial starts now with all agents available and no new arrivals. Remaining work follows an exponential distribution with the mean below.</p>
 <div class="controls"><label>Available agents<select id="agents"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
@@ -50,12 +51,13 @@
 <label>Summary<input name="summary" required pattern=".*\S.*" maxlength="100" placeholder="What went wrong?"></label>
 <p id="reporter"></p><div id="customerIntake"></div><div id="assist"></div><div class="pair"><label>Service<select name="service"></select></label><label>Priority<select name="level"></select></label>
 <label>Team<select name="team"></select></label><label>Owner<select name="owner"></select></label><label>Status<select name="stage"></select></label></div>
-<p id="due"></p><label><span id="noteLabel">Work note</span><textarea name="note" maxlength="1500" rows="3"></textarea></label>
-<p role="alert" id="error"></p><button class="primary">Save incident</button><section id="history"></section></form></dialog>
+<p id="due"></p><label><span id="noteLabel">Response</span><textarea name="note" maxlength="1500" rows="3"></textarea></label>
+<p role="alert" id="error"></p><button class="primary">Save incident</button><div id="handoffActions"></div><section id="history"></section></form></dialog>
 <dialog id="access" aria-labelledby="accessTitle">
 <div class="bar"><h2 id="accessTitle">Workplace sign in</h2><button id="dismiss" aria-label="Close account window">✕</button></div>
 <p id="accessInfo"></p>
 <form id="credentials" method="post">
+<label>Company code<input name="workspace" value="ABC" autocomplete="organization" required maxlength="20"></label>
 <label>Username<input name="username" autocomplete="username" required maxlength="32"></label>
 <label>Activation code<input name="code" autocomplete="off" type="password" required maxlength="100"></label>
 <label>Current password<input name="current" type="password" autocomplete="current-password" required maxlength="128"></label>

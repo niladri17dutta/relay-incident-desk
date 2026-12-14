@@ -1,5 +1,5 @@
 const levels = ['Critical','High','Medium','Low']
-const stages = ['Open','In progress','Resolved']
+const stages = ['Open','In progress','Resolved','Pending']
 const minutes = [60,240,480,1440]
 
 function deadline(ticket) {

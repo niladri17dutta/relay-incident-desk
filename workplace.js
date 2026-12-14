@@ -21,13 +21,26 @@ function applyState(data){
   if(workplace && workplace.me.id!==data.me.id){location.reload();return}
   const first=!workplace
   revision++
-  workplace={me:data.me,people:data.people,events:data.events,teams:data.teams,requests:data.requests,routing:data.routing}
+  const {invite,...state}=data
+  workplace=state
+  if(data.me.role==='admin'){
+    $('welcome').hidden=$('workspace').hidden=$('bell').hidden=true
+    $('platform').hidden=false
+    setText('identity','Platform admin')
+    setText('account','Account')
+    renderPlatform()
+    return
+  }
+  $('platform').hidden=true
+  services.splice(0,services.length,...data.services)
+  fields.service.replaceChildren()
+  options(fields.service,services)
   $('bell').hidden=false
   displayAlerts(data.alerts||[])
   const pending=data.requests.filter(r=>r.status==='Pending').length
   setText('requestsTab','Requests'+(pending?' ('+pending+')':''))
   setText('add',data.me.care?'＋ New incident':'＋ Request incident')
-  const admin=data.me.role==='admin'
+  const admin=data.me.role==='company'
   tickets=data.tickets
   owners.splice(0,owners.length,'Unassigned',...data.people.filter(p=>p.status==='active').map(accountName))
   fields.owner.replaceChildren()
@@ -38,13 +51,14 @@ function applyState(data){
   filter.replaceChildren(new Option('All teams',''),new Option('No team','-'))
   options(filter,data.teams)
   filter.value=selected
-  $('teamTab').textContent=admin?'People':'My team'
+  const reviews=data.proposals.filter(p=>p.status==='Pending'&&p.author!==data.me.id&&p.review===(admin?'company':'lead')).length
+  $('teamTab').textContent=(admin?'Management':'My team')+(reviews?' ('+reviews+')':'')
   if(!admin && !data.me.team && view===4) show(0)
   $('teamTab').hidden=!admin && !data.me.team
   $('scope').hidden=false
-  setText('identity',data.me.display)
+  setText('identity',data.client.name+' · '+data.me.display)
   setText('account','Account')
-  setText('scopeText',admin?'Administrator · All workplace incidents':data.me.care?'Customer Care · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
+  setText('scopeText',admin?data.client.name+' management · All complaints':data.me.care?'Customer Care · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
   setText('mode','Private workplace · Synced '+new Date().toLocaleTimeString())
   setText('warning','')
   if(first){
@@ -60,23 +74,27 @@ async function sync(){
   try{
     const data=await api('state')
     if(start===revision && !document.querySelector('dialog[open]') && !dialog.open && !access.open && !($('people').contains(document.activeElement))) applyState(data)
-  }catch(error){setText('warning',error.message)}
+  }catch(error){setText(workplace?.me.role==='admin'?'platformError':'warning',error.message)}
   finally{loading=false}
 }
 function prepareEditor(ticket){
   const me=workplace.me
-  const admin=me.role==='admin'
+  const admin=me.role==='company'
   const team=ticket?ticket.team||'':me.team
   const intake=!ticket && me.care
   $('customerIntake').replaceChildren()
   if(intake) customerFields($('customerIntake'))
   if(ticket?.customer) $('customerIntake').append(customerInfo(ticket.customer),contactHistory(ticket))
-  const manages=admin||intake||(me.lead && me.team===team)
-  const notesOnly=!manages && ticket && ticket.owner!==accountName(me)
-  fields.team.replaceChildren(new Option('No team',''))
+  const manages=intake||(me.lead && me.team===team)
+  const readonly=admin || (ticket && !manages && ticket.owner!==accountName(me) && ticket.reporter!==accountName(me))
+  const notesOnly=admin || !manages && ticket && ticket.owner!==accountName(me)
+  fields.team.replaceChildren()
+  if(!intake) fields.team.add(new Option('No team',''))
   options(fields.team,workplace.teams)
   fields.team.value=team
-  fields.team.disabled=!admin && !intake
+  fields.team.disabled=!intake
+  form.querySelector('.primary').hidden=readonly
+  fields.note.disabled=readonly
   function populate(){
     const selected=fields.team.value
     const eligible=intake?workplace.routing.filter(p=>!selected||p.team===selected):workplace.people.filter(p=>p.status==='active' &&
@@ -89,7 +107,7 @@ function prepareEditor(ticket){
   populate()
   fields.owner.disabled=!manages && !!ticket
   for(const name of ['summary','service','stage','level']) fields[name].disabled=!!notesOnly
-  setText('reporter',ticket?'Reported by '+ticket.reporter+(notesOnly?' · You can add work notes.':''):'')
+  setText('reporter',ticket?'Reported by '+ticket.reporter+(readonly?' · Read only':notesOnly?' · You can add work notes.':''):'')
 }
 async function submitTicket(data){
   const button=form.querySelector('.primary')
@@ -113,10 +131,13 @@ function openAccess(mode){
     input.disabled=name==='username'?!login:name==='code'?!activate:mode!=='password'
     input.parentElement.hidden=input.disabled
   }
+  const org=credentials.elements.workspace
+  org.disabled=org.parentElement.hidden=mode==='password'
+  org.value='ABC'
   credentials.elements.password.minLength=login?1:12
   credentials.elements.password.autocomplete=login?'current-password':'new-password'
   setText('accessTitle',login?'Workplace sign in':activate?'Activate account':'Your account')
-  setText('accessInfo',login?'Use your workplace username and password.':activate?'Enter your private code and choose a password of at least 12 characters.':accountName(workplace.me)+' · '+workplace.me.role)
+  setText('accessInfo',login?'Enter your company code and username. Platform administrators use PLATFORM.':activate?'Enter your company code and private invitation. Choose a password of at least 12 characters.':accountName(workplace.me)+' · '+workplace.me.role)
   setText('passwordLabel',login?'Password':'New password · 12–128 characters')
   setText('submitAccess',login?'Sign in':activate?'Activate and sign in':'Change password')
   setText('switchAccess',login?'Activate account':'Back to sign in')
@@ -152,138 +173,6 @@ $('logout').onclick=async()=>{
 }
 $('sync').onclick=sync
 
-function renderTeam(){
-  if(!workplace) return
-  if(workplace.me.role!=='admin'){
-    const group=card(workplace.me.team+' team')
-    for(const person of workplace.people){
-      group.append(node('p',accountName(person)+' · '+(person.lead?'Team lead':'Member')))
-    }
-    $('people').replaceChildren(group)
-    return
-  }
-  const directory=card('Workplace directory')
-  const invite=node('form','','invite')
-  for(const [name,text,max] of [['display','Full name',50],['username','Username',32]]){
-    const label=node('label',text)
-    const input=node('input')
-    Object.assign(input,{name,required:true,maxLength:max,autocomplete:'off'})
-    label.append(input)
-    invite.append(label)
-  }
-  const add=node('button','＋ Add person','primary')
-  invite.append(add)
-  invite.onsubmit=e=>{
-    e.preventDefault()
-    manage('invite',Object.fromEntries(new FormData(invite)))
-  }
-  directory.append(node('p','Add a member to issue a private, single-use activation code. Usernames stay reserved after removal.'),invite)
-  const people=workplace.people
-  for(const p of people){
-    const row=node('div','','person')
-    const info=node('div')
-    info.append(node('b',accountName(p)),node('small',p.role+' · '+(p.lastSeen?'Last sign-in '+new Date(p.lastSeen).toLocaleString():'No sign-in yet')))
-    if(p.role!=='admin' && p.status!=='removed'){
-      info.append(node('small',(p.team||'No team')+(p.lead?' · Team lead':''),'tag'))
-    }
-    row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':p.status==='pending'?'orange':'gray')))
-    if(p.role!=='admin' && p.status!=='removed'){
-      const controls=node('div','','actions')
-      controls.append(action(p.team?'Edit team':'Assign team',()=>editTeam(p)),action(p.status==='pending'?'New code':'Reset access',()=>manage('reset',p)),
-        action('Remove',()=>manage('remove',p)))
-      row.append(controls)
-    }
-    directory.append(row)
-  }
-  const audit=card('Recent activity · latest 200 events')
-  for(const event of workplace.events){
-    const line=node('div','','event')
-    line.append(node('small',new Date(Number(event.at_ms)).toLocaleString()),node('b',event.actor),node('span',event.message))
-    audit.append(line)
-  }
-  const groups=card('Teams')
-  const create=node('form','','invite')
-  const name=node('input')
-  name.placeholder='New team name'
-  name.setAttribute('aria-label','New team name')
-  name.maxLength=40
-  name.required=true
-  create.append(name,node('button','＋ Create team'))
-  create.onsubmit=e=>{e.preventDefault();manage('createTeam',{team:name.value.trim()})}
-  const grid=node('div','','teamList')
-  for(const team of workplace.teams){
-    const members=people.filter(p=>p.team===team)
-    const lead=members.find(p=>p.lead)
-    const tile=node('div','','teamTile')
-    tile.append(node('b',team),node('small',lead?'Lead · '+lead.display:'No lead assigned'),
-      node('p',members.map(m=>m.display).join(', ')||'No members yet'))
-    grid.append(tile)
-  }
-  groups.append(create,grid)
-  $('people').replaceChildren(stats(['active','pending','removed'].map(s=>[s[0].toUpperCase()+s.slice(1),people.filter(p=>p.status===s).length])),groups,directory,audit)
-}
-function editTeam(person){
-  const box=node('dialog')
-  const choose=node('select')
-  choose.add(new Option('No team',''))
-  options(choose,workplace.teams)
-  choose.value=person.team
-  const label=node('label','Team')
-  label.append(choose)
-  const flag=node('input')
-  flag.type='checkbox'
-  flag.checked=person.lead
-  const role=node('label','','roleChoice')
-  role.append(flag,' Team lead')
-  const hint=node('p')
-  const failure=node('p','','red')
-  const current=()=>workplace.people.find(p=>p.team===choose.value && p.lead && p.id!==person.id)
-  function explain(){
-    flag.disabled=!choose.value || person.status!=='active'
-    if(flag.disabled) flag.checked=false
-    const other=current()
-    const lines=[]
-    if(person.status!=='active') lines.push('Activate this account before assigning a lead.')
-    if(flag.checked) lines.push('Leads can see and reassign all tickets routed to their team.')
-    if(flag.checked && other) lines.push('This replaces '+other.display+' as lead. They remain a member.')
-    if(person.team && person.team!==choose.value) lines.push('Unfinished assignments in '+person.team+' will return to that team’s queue.')
-    if(person.lead && (person.team!==choose.value||!flag.checked)) lines.push(person.team+' will need a new lead.')
-    hint.textContent=lines.join(' ')
-  }
-  choose.onchange=flag.onchange=explain
-  explain()
-  const submit=action('Save assignment',async()=>{
-    submit.disabled=true
-    try{
-      const result=await api('assignTeam',{username:person.username,team:choose.value,lead:flag.checked,replace:current()?.username})
-      box.close()
-      applyState(result)
-    }catch(error){failure.textContent=error.message}
-    finally{submit.disabled=false}
-  })
-  submit.className='primary'
-  box.append(node('h2',accountName(person)),label,role,hint,failure,submit,action('Cancel',()=>box.close()))
-  box.onclose=()=>box.remove()
-  document.body.append(box)
-  box.showModal()
-}
-async function manage(operation,p){
-  if(operation==='remove'&&!confirm('Remove '+accountName(p)+'? This ends all sessions and returns unfinished assignments to the queue. History stays visible.')) return
-  if(operation==='reset'&&!confirm('Issue a replacement code for '+accountName(p)+'? Current sessions, password and previous code will stop working.')) return
-  const controls=$('people').querySelectorAll('button')
-  controls.forEach(b=>b.disabled=true)
-  try{
-    const data=await api(operation,{username:p.username,display:p.display,team:p.team})
-    applyState(data)
-    if(data.invite){
-      $('secret').value=data.invite
-      setText('who','Username · '+p.username.trim().toLowerCase())
-      setText('copyCode','Copy code')
-      $('invitation').showModal()
-    }
-  }catch(error){setText('warning',error.message)}
-  finally{controls.forEach(b=>b.disabled=false)}
-}
 $('copyCode').onclick=async()=>{
   try{await navigator.clipboard.writeText($('secret').value);setText('copyCode','Copied')}
   catch{$('secret').select()}
@@ -384,7 +273,7 @@ function renderRequests(){
   const {me,requests}=workplace
   const inbox=$('requests')
   const description=me.care?'Review incoming requests. Approve to open an incident, or decline with a reason.':
-    me.role==='admin'?'All workplace requests. Customer Care reviews and routes each submission.':
+    me.role==='company'?'All workplace requests. Customer Care reviews and routes each submission.':
     'Track your submissions to Customer Care. Approved requests include the incident number.'
   inbox.replaceChildren(node('p',description,'requestIntro'))
   const pending=requests.filter(r=>r.status==='Pending').reverse()
@@ -440,7 +329,7 @@ function displayAlerts(list){
   if(!list.length) $('messages').append(node('p','You’re all caught up. New requests, decisions and assignments will appear here.'))
 }
 async function updateInbox(payload=null){
-  if(!workplace || (!payload && inboxBusy)) return
+  if(!workplace || workplace.me.role==='admin' || (!payload && inboxBusy)) return
   const start=revision
   inboxBusy=true
   try{
@@ -464,6 +353,8 @@ async function visitAlert(alert){
     const data=await api('state')
     $('alerts').close()
     applyState(data)
+    if(alert.target==='STAFF'){show(4);return}
+    if(workplace.incoming.some(t=>t.id===alert.target)){show(0);return}
     const ticket=tickets.find(t=>t.id===alert.target)
     if(ticket){openTicket(ticket);return}
     if(workplace.requests.some(r=>r.id===alert.target)){
@@ -602,7 +493,7 @@ function renderCustomers(){
         if(last) line.append(node('p',[last.outcome,last.due].filter(Boolean).join(' · '),due(t)?'red':''))
         if(t.closed) line.append(node('p',t.resolution||'Resolved'))
         line.append(contactHistory(t),action('Open incident',()=>openTicket(t)))
-        if(me.care || me.role==='admin'||t.owner===accountName(me)||(me.lead && t.team===me.team)) line.append(action('Log contact',()=>logContact(t)))
+        if(me.care || t.owner===accountName(me)||(me.lead && t.team===me.team)) line.append(action('Log contact',()=>logContact(t)))
       }
       panel.append(line)
     }
@@ -612,3 +503,178 @@ function renderCustomers(){
 $('findClient').oninput=renderCustomers
 $('clientFilter').onchange=renderCustomers
 initWorkplace()
+
+
+// All management dialogs go through the same server-side decision endpoints.
+function operation(title,description,operationName,payload={},controls=[],buttonLabel='Confirm'){
+  const box=node('dialog','','requestBox')
+  const formNode=node('form')
+  formNode.append(node('h2',title),node('p',description))
+  for(const [name,caption,type='input',choices,initial] of controls){
+    const field=labeledControl(formNode,type,name,caption,choices)
+    field.required=true
+    if(initial) field.value=initial
+    if(type==='textarea') field.rows=4
+    if(type!=='select') field.maxLength=({username:32,display:50,title:operationName==='publishGuide'?100:60,clientCode:20,team:40,name:operationName==='createService'?50:80,reason:['handoff','publishGuide'].includes(operationName)?1000:400})[name]||80
+  }
+  const failure=node('p','','red')
+  failure.setAttribute('role','alert')
+  const submit=node('button',buttonLabel,'primary')
+  const cancel=action('Cancel',()=>box.close())
+  formNode.append(failure,submit,cancel)
+  formNode.onsubmit=async e=>{
+    e.preventDefault()
+    const values={...payload,...Object.fromEntries(new FormData(formNode))}
+    submit.disabled=cancel.disabled=true
+    try{
+      const data=await api(operationName,values)
+      box.close()
+      if(dialog.open) dialog.close()
+      applyState(data)
+      if(data.invite){
+        const company=data.companies?.find(c=>c.code===values.clientCode?.trim().toUpperCase())
+        const proposal=data.proposals?.find(p=>p.id===values.id)
+        $('secret').value=data.invite
+        setText('who','Company code · '+(company?.code||data.client.code)+'   /   Username · '+(company?.username||proposal?.username||values.username.trim().toLowerCase()))
+        setText('copyCode','Copy code')
+        $('invitation').showModal()
+      }
+    }catch(error){failure.textContent=error.message}
+    finally{submit.disabled=cancel.disabled=false}
+  }
+  box.append(formNode)
+  box.addEventListener('cancel',e=>{if(submit.disabled)e.preventDefault()})
+  box.onclose=()=>box.remove()
+  document.body.append(box)
+  box.showModal()
+}
+$('onboard').onclick=()=>operation('Onboard company','Create an isolated workspace with a Customer Care team and a one-time management invitation.','onboard',{},[['name','Company name'],['clientCode','Company code · 2–20 letters, numbers or hyphens']],'Create company')
+function renderPlatform(){
+  const {companies,events}=workplace
+  const root=$('companyList')
+  root.replaceChildren(stats([['Client companies',companies.length],['Active management accounts',companies.filter(c=>c.status==='active').length],['Awaiting activation',companies.filter(c=>c.status!=='active').length]]))
+  const list=card('Client directory',node('p','Company management controls staff and complaint records. Access codes expire in 24 hours.'))
+  for(const c of companies){
+    const row=node('div','','person')
+    const info=node('div')
+    info.append(node('b',c.name),node('small',c.code+' · @'+c.username+(c.lastSeen?' · Last login '+new Date(c.lastSeen).toLocaleString():'')))
+    const first=c.status==='Awaiting setup'
+    row.append(info,node('span',c.status,'badge '+(c.status==='active'?'green':'orange')),
+      action(first?'Set up management':'Reset company access',()=>operation(c.name,first?'Generate a private activation code for the company manager.':'This will end the company manager’s sessions and replace their login with a new activation code. Staff access is unchanged.','resetCompany',{clientCode:c.code},[],'Issue code')))
+    list.append(row)
+  }
+  root.append(list,card('Platform activity',...events.map(e=>node('p',new Date(Number(e.at_ms)).toLocaleString()+' · '+e.message))))
+}
+const personInputs=[['display','Full name'],['username','Username'],['title','Job title']]
+function renderTeam(){
+  const {me,people,teams,services,proposals,events}=workplace
+  const manager=me.role==='company'
+  const root=$('people')
+  const group=people.filter(p=>p.role==='member'&&p.status!=='removed')
+  const active=group.filter(p=>p.status==='active')
+  const waiting=proposals.filter(p=>p.status==='Pending')
+  root.replaceChildren(stats([['Active staff',active.length],['Team leads',active.filter(p=>p.lead).length],['Pending decisions',waiting.length]]))
+  if(manager){
+    const config=card('Company settings',node('p','Configure your teams and service categories. Start by inviting a lead for Customer Care and each delivery team.'))
+    const buttons=node('div','','ops')
+    buttons.append(action('＋ Team',()=>operation('New team','Create a team in '+workplace.client.name+'.','createTeam',{},[['team','Team name']])),
+      action('＋ Service',()=>operation('Add service','Available in complaint intake for this company.','createService',{},[['name','Service category']])))
+    const vacant=teams.filter(t=>!group.some(p=>p.lead&&p.team===t))
+    if(vacant.length) buttons.append(action('Invite team lead',()=>operation('Invite team lead','The lead must activate their personal account before managing membership.','newLead',{},[...personInputs,['team','Team','select',vacant]],'Issue invitation')))
+    config.append(buttons,node('small','Services · '+services.join(' / ')))
+    const grid=node('div','','teamList')
+    for(const team of teams){
+      const teamPeople=group.filter(p=>p.team===team)
+      const lead=teamPeople.find(p=>p.lead)
+      const tile=node('div','','teamTile')
+      tile.append(node('b',team),node('small',lead?'Lead · '+lead.display+' · '+lead.status:'Needs a lead'),node('p',teamPeople.map(p=>p.display).join(', ')||'No staff'))
+      grid.append(tile)
+    }
+    config.append(grid)
+    root.append(config)
+  }
+  if(manager||me.lead){
+    const approval=card('Staff approvals',node('p',manager?'A receiving lead must approve your member invitations and transfers. Review hires and promotions proposed by leads here.':'Propose new hires and promotions for management review. Approve or decline incoming team members here.'))
+    const choices=active.filter(p=>p.lead).map(p=>p.team)
+    if(!manager||choices.length) approval.append(action('Propose member',()=>operation('Member onboarding',manager?'The receiving lead must approve before an account is created.':'Company management must approve before an account is created.','hire',{},[...personInputs,...(manager?[['team','Team','select',choices]]:[])],'Submit proposal')))
+    for(const d of waiting){
+      const block=node('div','','caseRow')
+      block.append(node('b',d.kind+' · '+d.display+' (@'+d.username+')'),node('p',[d.from&&d.from!==d.team?d.from+' → '+d.team:d.team,d.title,d.proposal].filter(Boolean).join(' · ')),node('small','Proposed by '+d.by+' · Awaiting '+(d.review==='company'?'management':d.team+' lead')))
+      if((manager||d.team===me.team) && d.author!==me.id && d.review===(manager?'company':'lead')){
+        block.append(action('Approve',()=>operation('Approve '+d.kind.toLowerCase(),d.display+' · '+d.team+' · '+d.title+(d.kind==='Lead promotion'?' · The current lead will return to member status.':'')+(d.kind==='Transfer'?' · Open work returns to the original team.':''),'staffDecision',{id:d.id,approve:true},[],'Approve')),
+          action('Decline',()=>operation('Decline proposal',d.display+' · '+d.team,'staffDecision',{id:d.id,approve:false},[['reason','Reason','textarea']])))
+      }
+      approval.append(block)
+    }
+    const past=node('details')
+    past.append(node('summary','Decision history'))
+    for(const d of proposals.filter(p=>p.status!=='Pending')) past.append(node('p',[d.status,d.kind,d.display,d.team,d.reviewer,d.reason].filter(Boolean).join(' · ')))
+    approval.append(past)
+    root.append(approval)
+  }
+  const roster=card(manager?'Company directory':me.team+' team')
+  if(manager||me.lead) roster.append(node('p','Counts reflect visible cases, current open assignments, recorded responses and resolutions. They do not measure time worked.'))
+  for(const p of group){
+    const row=node('div','','person')
+    const info=node('div')
+    const who=accountName(p)
+    info.append(node('b',who),node('small',[p.team||'No team',p.lead?'Team lead':'Member',p.title].filter(Boolean).join(' · ')))
+    if(manager||me.lead){
+      const work=tickets.filter(t=>!t.closed&&t.owner===who)
+      const replies=tickets.flatMap(t=>t.responses||[]).filter(r=>r.actor===who && r.text)
+      const resolved=tickets.filter(t=>t.closed&&(t.resolvedBy||t.owner)===who)
+      info.append(node('small',work.length+' open · '+work.filter(overdue).length+' overdue · '+replies.length+' responses · '+resolved.length+' resolved'))
+    }
+    row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':'orange')))
+    const ops=node('div','','ops')
+    if((manager && p.lead)||(me.lead && !p.lead && me.team===p.team)){
+      ops.append(action('Reset access',()=>operation('Reset access',who+' will be signed out and must set a new password with a one-time code.','reset',{username:p.username},[],'Issue reset code')))
+    }
+    if(!p.lead && p.status==='active'){
+      const available=active.filter(m=>m.lead&&m.team!==p.team).map(m=>m.team)
+      if(manager && available.length) ops.append(action('Transfer',()=>operation('Transfer '+p.display,'The destination lead must accept. Unfinished assignments return to the original team.','transfer',{username:p.username},[['team','New team','select',available],['title','Job title','input',null,p.title||'Member'],['reason','Reason','textarea']],'Request transfer')))
+      if(me.lead && me.team===p.team){
+        ops.append(action('Recommend promotion',()=>operation('Promote '+p.display,'Propose a job title for management approval.','promotion',{username:p.username},[['title','New job title'],['reason','Evidence and reason','textarea']])),
+          action('Nominate successor',()=>operation('Nominate '+p.display,'If management approves, this member will replace you as team lead.','promotion',{username:p.username,lead:true},[['title','New job title'],['reason','Reason','textarea']])),
+          action('Propose removal',()=>operation('Remove '+p.display,'Approval will end access and return open work to the team.','removeMember',{username:p.username},[['reason','Reason','textarea']])))
+      }
+    }
+    row.append(ops)
+    roster.append(row)
+  }
+  root.append(roster)
+  if(manager){
+    const audit=card('Company activity · latest 200 events')
+    for(const event of events) audit.append(node('p',new Date(Number(event.at_ms)).toLocaleString()+' · '+event.actor+' · '+event.message))
+    root.append(audit)
+  }
+}
+function renderIncoming(){
+  const root=$('incoming')
+  root.replaceChildren()
+  for(const t of workplace.incoming){
+    const box=card('Incoming handoff · '+t.id,node('b',t.summary),node('p',t.team+' · '+t.handoff.by+' · '+t.handoff.reason))
+    const eligible=workplace.people.filter(p=>p.status==='active'&&p.team===workplace.me.team).map(p=>p.username)
+    const payload={id:t.id,version:t.version}
+    box.append(action('Accept and assign',()=>operation('Accept '+t.id,t.summary,'decideHandoff',{...payload,approve:true},[['username','Assign to username','select',eligible]])),
+      action('Decline handoff',()=>operation('Decline '+t.id,t.summary,'decideHandoff',{...payload,approve:false},[['reason','Reason','textarea']])))
+    root.append(box)
+  }
+}
+function renderCaseActions(t){
+  const root=$('handoffActions')
+  root.replaceChildren()
+  if(!t) return
+  const me=workplace.me
+  const lead=me.lead&&me.team===t.team
+  const payload={id:t.id,version:t.version}
+  if(t.handoff) root.append(node('p','Awaiting '+t.handoff.to+' lead · '+t.handoff.reason))
+  if(t.closed && lead){
+    root.append(action('Publish resolution guide',()=>operation('Publish for this company','Remove personal details. All staff in this company can search this guide.','publishGuide',payload,[['title','Anonymized complaint'],['reason','Steps that resolved it','textarea']],'Publish guide')))
+  }
+  if(!t.closed&&(lead||t.owner===accountName(me))){
+    const destinations=workplace.teams.filter(team=>team!==t.team)
+    if(t.handoff) root.append(action('Cancel handoff',()=>operation('Cancel handoff',t.id,'cancelHandoff',payload)))
+    else if(destinations.length) root.append(action('Request team handoff',()=>operation('Hand off '+t.id,'Save any work notes first. The receiving lead must accept before this case changes hands.','handoff',payload,[['to','Receiving team','select',destinations],['reason','What was tried and what is needed?','textarea']],'Send for approval')))
+  }
+}

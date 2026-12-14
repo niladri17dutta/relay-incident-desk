@@ -29,7 +29,7 @@ function node(tag,text,style='') {
 }
 const overdue = t => !t.closed && deadline(t)<Date.now()
 function render() {
-  if(!workplace) return
+  if(!workplace || workplace.me.role==='admin') return
   if(window.refreshStudio) window.refreshStudio()
   const filter=$('status').value
   const query=$('search').value.trim().toLowerCase()
@@ -43,7 +43,7 @@ function render() {
     return button
   }))
   visible=tickets.filter(t=>matches(t,filter) && (!$("teamFilter").value || (t.team||"-")===$("teamFilter").value) && (!$('priority').selectedIndex || t.level===$('priority').value)
-    && [t.id,t.summary,t.owner,t.service,t.customer?.name,t.customer?.email,t.customer?.company].join(' ').toLowerCase().includes(query))
+    && [t.id,t.summary,t.owner,t.service,t.customer?.name,t.customer?.email,t.customer?.company,t.resolution,...t.history].join(' ').toLowerCase().includes(query))
   visible.sort((a,b)=>{
     switch ($('sort').selectedIndex) {
       case 1:return b.created-a.created
@@ -60,7 +60,7 @@ function render() {
     const cell=(...items)=>row.insertCell().append(...items)
     cell(node('button',t.summary),node('small',[t.id,t.customer?.name,t.service,t.team||'No team'].filter(Boolean).join(' · ')))
     cell(node('span',t.level,'badge '+['red','orange','blue','gray'][levels.indexOf(t.level)]))
-    cell(node('span',t.stage,'badge '+['gray','blue','green'][stages.indexOf(t.stage)]))
+    cell(node('span',t.stage,'badge '+['gray','blue','green','orange'][stages.indexOf(t.stage)]))
     cell(t.owner)
     cell(node('span',sla(t),overdue(t)||sla(t)==='Missed'?'red':''))
     return row
@@ -77,7 +77,7 @@ function updateDue() {
   const level=fields.level.value
   $('due').textContent='Resolution target · '+minutes[levels.indexOf(level)]/60+'h from creation'+
     (editing?' · '+new Date(deadline({...editing,level})).toLocaleString():'')
-  $('noteLabel').textContent=fields.stage.value==='Resolved' && editing?.stage!=='Resolved'?'Resolution note (required)':'Work note'
+  $('noteLabel').textContent=fields.stage.value==='Resolved' && editing?.stage!=='Resolved'?'Resolution and response (required)':fields.stage.value==='Pending'?'Reason pending and next steps':'Response or work note'
 }
 function openTicket(ticket) {
   editing=ticket
@@ -90,6 +90,7 @@ function openTicket(ticket) {
   $('error').textContent=''
   updateDue()
   assist()
+  renderCaseActions(ticket)
   dialog.showModal()
 }
 form.onchange=updateDue
@@ -109,8 +110,8 @@ $('close').onclick=()=>dialog.close()
 $('clear').onclick=()=>clearFilters()
 for(const id of ['status','priority','sort','search','teamFilter']) $(id).oninput=render
 $('download').onclick=()=>{
-  const data=[['ID','Summary','Team','Service','Priority','Status','Owner','Deadline UTC','SLA'],
-    ...visible.map(t=>[t.id,t.summary,t.team||"",t.service,t.level,t.stage,t.owner,new Date(deadline(t)).toISOString(),sla(t)])]
+  const data=[['ID','Summary','Team','Service','Priority','Status','Owner','Deadline UTC','SLA','Resolution','Resolved by','Last update'],
+    ...visible.map(t=>[t.id,t.summary,t.team||"",t.service,t.level,t.stage,t.owner,new Date(deadline(t)).toISOString(),sla(t),t.closed?t.resolution||'':'',t.closed?t.resolvedBy||'':'',t.history[0]||''])]
   const csv=data.map(row=>row.map(csvCell).join(',')).join('\r\n')
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}))
@@ -119,7 +120,7 @@ $('download').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 render()
-setInterval(()=>{ if(workplace && view<4 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
+setInterval(()=>{ if(workplace && workplace.me.role!=='admin' && view<4 && !document.querySelector('dialog[open]') && !document.activeElement.closest('tbody,#metrics')) render() },30000)
 
 
 

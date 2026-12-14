@@ -84,3 +84,16 @@ dialog button+button{margin-left:10px}
 .caseRow details p{margin:6px 0}
 #customers .stats .detail{padding:14px 20px}
 @media(max-width:610px){nav{gap:8px}#identity{max-width:24vw}#account{padding:7px}#bell{margin-left:auto}.tabs{justify-content:flex-start;column-gap:16px}}
+
+#platform .bar{margin:36px 0 22px;flex-wrap:wrap;gap:14px}
+#platform .detail,#people .detail,#incoming .detail{margin-bottom:18px}
+#platform .stats .detail,#people .stats .detail{margin:0}
+#platform .stats,#people .stats{margin-bottom:18px}
+.ops,#handoffActions:not(:empty){display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.ops button,.caseRow button{padding:9px 12px;font-size:14px}
+#people .teamList,#people details,#people .person:first-of-type{margin-top:16px}
+#people .caseRow button,#incoming button{margin:10px 10px 0 0}
+#people .caseRow small,#people .teamTile small{display:block}
+#incoming .detail{border-left:4px solid #087962}
+#platformError{color:#a2293b}
+@media(max-width:700px){.person .ops{width:100%}.person>div:first-child{min-width:140px}}

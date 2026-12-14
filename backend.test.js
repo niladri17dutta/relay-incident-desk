@@ -34,75 +34,80 @@ test('bootstrap can only run once and invalid activation rolls back',async()=>{
   await call('activate',{code,password},'',401)
   assert.equal((await call('state',{},admin)).me.role,'admin')
 })
-test('independent accounts and single-use invitations',async()=>{
-  async function join(username,display){
-    const {invite}=await call('invite',{username,display,role:'admin'},admin)
-    const res=await call('activate',{code:invite,password})
-    assert.equal(res.me.role,'member')
-    await call('activate',{code:invite,password},'',401)
-    return res.cookie
-  }
-  alice=await join('alice','Alice')
-  bob=await join('bob','Bob')
-  care=await join('care','Care')
-  await call('assignTeam',{username:'care',team:'Customer Care'},admin)
-  await call('invite',{username:'alice',display:'Another'},admin,409)
+let manager,lead,other
+async function activate(data,workspace='ABC'){
+  assert.ok(data.invite)
+  return (await call('activate',{workspace,code:data.invite,password})).cookie
+}
+async function hire(username,display,author,reviewer,team){
+  const state=await call('hire',{username,display,team},author)
+  const id=state.proposals.find(d=>d.username===username).id
+  await call('staffDecision',{id,approve:true},author,403)
+  return activate(await call('staffDecision',{id,approve:true},reviewer))
+}
+test('separate company and platform scopes',async()=>{
+  const view=await call('state',{},admin)
+  assert.equal(view.companies[0].code,'ABC')
+  assert.equal(view.people,undefined)
+  manager=await activate(await call('resetCompany',{clientCode:'ABC'},admin))
+  other=await activate(await call('onboard',{clientCode:'OTHER',name:'Other'},admin),'OTHER')
+  await call('onboard',{clientCode:'OTHER',name:'Other'},admin,409)
+  await call('createTeam',{team:'QA'},admin,403)
+  await call('createTeam',{team:'QA'},other)
+  await call('createService',{name:'Reservation'},other)
+  const abc=await call('state',{},manager)
+  assert.ok(!abc.services.includes('Reservation')&&!abc.teams.includes('QA'))
 })
-test('only admin can manage people and see audit',async()=>{
-  await call('invite',{username:'new',display:'New'},alice,403)
-  await call('remove',{username:'admin'},admin,400)
-  await call('reset',{username:'bob'},alice,403)
-  const member=await call('state',{},alice)
-  assert.equal(member.people.length,1)
-  assert.deepEqual(member.events,[])
-  assert.ok((await call('state',{},admin)).events.length>0)
+test('company invites leads and both hiring paths require review',async()=>{
+  const inviteLead=async(username,display,team)=>activate(await call('newLead',{username,display,team},manager))
+  lead=await inviteLead('dev','Dev','Backend')
+  bob=await inviteLead('bob','Bob','Payments')
+  care=await inviteLead('care','Care','Customer Care')
+  alice=await hire('alice','Alice',lead,manager)
+  await call('reset',{username:'alice'},manager,403)
+  await call('transfer',{username:'alice',team:'Payments',reason:'Change'},lead,403)
 })
-test('members cannot read, update or reassign outside their scope',async()=>{
-  id=(await call('ticket',{...ticket,team:''},care)).tickets[0].id
-  assert.equal((await call('state',{},bob)).tickets.length,0)
-  assert.equal((await call('state',{},alice)).tickets.length,1)
-  await call('ticket',{...ticket,id,version:1},bob,403)
-  await call('ticket',{...ticket,id,version:1,owner:'Bob (@bob)'},alice,403)
-  await call('ticket',{...ticket,id,version:1,stage:'Resolved',note:''},alice,400)
+test('declines are final and no member is created',async()=>{
+  const state=await call('hire',{username:'trial',display:'Trial',team:'Backend'},manager)
+  const id=state.proposals.find(p=>p.username==='trial').id
+  await call('staffDecision',{id,approve:true},bob,403)
+  await call('staffDecision',{id,approve:false},lead,400)
+  const after=await call('staffDecision',{id,approve:false,reason:'Duplicate'},lead)
+  assert.ok(!after.people.some(p=>p.username==='trial'))
+  await call('staffDecision',{id,approve:true},lead,409)
 })
-test('stale concurrent updates rejected',async()=>{
-  await call('ticket',{...ticket,id,version:1,note:'Update'},alice)
-  await call('ticket',{...ticket,id,version:1},admin,409)
+test('separate credentials and manager reset scope',async()=>{
+  await call('reset',{username:'alice'},bob,403)
+  await call('reset',{username:'dev'},admin,403)
+  const saved=alice
+  const issued=await call('reset',{username:'alice'},lead)
+  await call('state',{},saved,401)
+  await call('activate',{workspace:'OTHER',code:issued.invite,password},'',401)
+  alice=await activate(issued)
+  await call('activate',{code:issued.invite,password},'',401)
 })
-test('only admins can create teams or appoint leads',async()=>{
-  await call('createTeam',{team:'QA'},alice,403)
-  await call('createTeam',{team:'QA'},admin)
-  await call('createTeam',{team:'qa'},admin,409)
-  await call('assignTeam',{username:'bob',team:'Frontend',lead:true},alice,403)
-  await call('assignTeam',{username:'bob',team:'Frontend',lead:true},admin)
-  await call('assignTeam',{username:'alice',team:'Backend'},admin)
-  const state=await call('state',{},bob)
-  assert.equal(state.me.team,'Frontend')
-  assert.equal(state.me.lead,true)
-  assert.equal(state.tickets.length,0)
-})
-test('lead can manage a routed queue but cannot assign outside it',async()=>{
-  const payload={...ticket,owner:'Unassigned',stage:'Open',team:'Frontend'}
-  const {tickets}=await call('ticket',payload,care)
-  const item=tickets.find(t=>t.team==='Frontend')
-  assert.equal((await call('state',{},bob)).tickets.length,1)
-  const change={...payload,id:item.id,version:1}
-  await call('ticket',{...change,owner:ticket.owner},bob,403)
-  await call('ticket',{...change,team:'Backend'},bob,403)
-  await call('ticket',{...change,owner:'Bob (@bob)'},bob)
-  await call('ticket',{...ticket,id,version:2},bob,403)
-  await call('assignTeam',{username:'alice',team:'Frontend',lead:true},admin,409)
-  await call('assignTeam',{username:'alice',team:'Frontend',lead:true,replace:'bob'},admin)
-  assert.equal((await call('state',{},bob)).me.lead,false)
-  await call('assignTeam',{username:'bob',team:'Payments'},admin)
-  assert.equal((await call('state',{},bob)).tickets.length,0)
-  const queue=await call('state',{},alice)
-  assert.equal(queue.tickets.find(t=>t.id===item.id).owner,'Unassigned')
-  await call('assignTeam',{username:'alice',team:''},admin)
+test('member work, stale writes, handoff, guides and client isolation',async()=>{
+  const item=(await call('ticket',{...ticket,team:'Backend'},care)).tickets[0]
+  id=item.id
+  await call('ticket',{...item,note:'Change'},bob,403)
+  await call('ticket',{...item,stage:'Pending',note:'Waiting for payment'},alice)
+  await call('ticket',{...item,note:'Change'},alice,409)
+  await call('handoff',{id,version:2,to:'Payments',reason:'Please verify receipt'},alice)
+  const pending=(await call('state',{},bob)).incoming[0]
+  assert.equal(pending.team,'Backend')
+  const decision={id,version:pending.version,approve:true,username:'bob'}
+  await call('decideHandoff',decision,lead,403)
+  const moved=(await call('decideHandoff',decision,bob)).tickets.find(t=>t.id===id)
+  assert.equal(moved.team,'Payments')
+  await call('ticket',{...moved,stage:'Resolved',note:'Verified payment'},bob)
+  const done=(await call('state',{},bob)).tickets.find(t=>t.id===id)
+  await call('publishGuide',{id,version:done.version,title:'Gateway timeout',reason:'Check payment receipt'},bob)
+  assert.ok((await call('state',{},alice)).guides.length)
+  const outside=await call('state',{},other)
+  assert.equal(outside.tickets.length+outside.guides.length,0)
 })
 test('direct intake is limited to Customer Care even for administrators and leads',async()=>{
   for(const user of [alice,bob,admin]) await call('ticket',{...ticket,team:'Customer Care'},user,403)
-  await call('assignTeam',{username:'bob',team:'Payments',lead:true},admin)
   await call('ticket',{...ticket,team:'Payments'},bob,403)
   await call('request',{...ticket,details:'Impact'},care,403)
   const state=await call('ticket',{...ticket,team:'Payments',owner:'Bob (@bob)'},care)
@@ -133,35 +138,29 @@ test('request is private, approval is atomic and the original reporter retains a
   assert.ok((await call('state',{},bob)).tickets.some(t=>t.id===linked[0].id))
 })
 test('declines require a reason and do not create a ticket',async()=>{
-  const result=await call('request',{...ticket,details:'Check this issue'},admin)
+  const result=await call('request',{...ticket,details:'Check this issue'},alice)
   const requestId=result.requests.find(r=>r.status==='Pending').id
   await call('decline',{requestId},care,400)
   await call('decline',{requestId,reason:'Duplicate'},bob,403)
   await call('decline',{requestId,reason:'Duplicate'},care)
-  const current=await call('state',{},admin)
+  const current=await call('state',{},alice)
   assert.equal(current.requests.find(r=>r.id===requestId).reason,'Duplicate')
   assert.equal(current.tickets.length,result.tickets.length)
 })
 test('decline notifies the requester and the inbox is private',async()=>{
-  const state=await call('state',{},admin)
+  const state=await call('state',{},alice)
   const declined=state.requests.find(r=>r.status==='Declined')
   const item=state.alerts.find(a=>a.target===declined.id)
   assert.match(item.message,/declined/)
   await call('read',{id:item.id},bob)
-  assert.equal((await call('inbox',{},admin)).alerts.find(a=>a.id===item.id).seen,0)
-  await call('read',{id:item.id},admin)
-  assert.equal((await call('inbox',{},admin)).alerts.find(a=>a.id===item.id).seen,1)
+  assert.equal((await call('inbox',{},alice)).alerts.find(a=>a.id===item.id).seen,0)
+  await call('read',{id:item.id},alice)
+  assert.equal((await call('inbox',{},alice)).alerts.find(a=>a.id===item.id).seen,1)
   await call('inbox',{},'',401)
 })
 test('customer requests alert care, requester, distinct team lead and owner',async()=>{
-  const create=async username=>{
-    const {invite}=await call('invite',{username,display:username},admin)
-    return (await call('activate',{code:invite,password})).cookie
-  }
-  const agent=await create('agent')
-  const secondCare=await create('support')
-  await call('assignTeam',{username:'agent',team:'Payments'},admin)
-  await call('assignTeam',{username:'support',team:'Customer Care'},admin)
+  const agent=await hire('agent','agent',manager,bob,'Payments')
+  const secondCare=await hire('support','support',care,manager)
   const payload={...ticket,summary:'Missing refund',details:'Seven days overdue',customerName:'Demo Customer',customerEmail:'DEMO@example.org',company:'Example',channel:'Phone'}
   await call('request',{...payload,customerEmail:'invalid'},alice,400)
   const state=await call('request',payload,alice)
@@ -189,9 +188,9 @@ test('customer requests alert care, requester, distinct team lead and owner',asy
   assert.ok((await alertsFor(care,t.id)).some(n=>n.message.includes('Resolved')))
   await call('read',{all:true},agent)
   assert.ok((await alertsFor(agent,t.id)).every(a=>a.seen===1))
-  const latest=(await call('state',{},admin)).tickets.find(x=>x.id===t.id)
+  const latest=(await call('state',{},manager)).tickets.find(x=>x.id===t.id)
   const before=(await alertsFor(bob,t.id)).length
-  await call('ticket',{...latest,owner:'Bob (@bob)',note:'Verify'},admin)
+  await call('ticket',{...latest,owner:'Bob (@bob)',note:'Verify'},bob)
   assert.equal((await alertsFor(bob,t.id)).length,before+1)
   assert.ok(!(await call('state',{},agent)).tickets.some(x=>x.id===t.id))
 })
@@ -204,7 +203,7 @@ test('direct customer incident preserves contact and deduplicates lead-owner ale
   assert.ok(!(await call('state',{},alice)).tickets.some(x=>x.id===t.id))
 })
 test('reset revokes sessions and replaces the password',async()=>{
-  const {invite}=await call('reset',{username:'bob'},admin)
+  const {invite}=await call('reset',{username:'bob'},manager)
   await call('state',{},bob,401)
   const replacement=random()
   bob=(await call('activate',{code:invite,password:replacement})).cookie
@@ -213,11 +212,15 @@ test('reset revokes sessions and replaces the password',async()=>{
   await call('password',{current:replacement,password:random()},bob)
   await call('state',{},second,401)
 })
-test('removal revokes access and preserves history while returning active work',async()=>{
-  const result=await call('remove',{username:'alice'},admin)
-  assert.equal(result.tickets.find(t=>t.id===id).owner,'Unassigned')
-  assert.equal(result.tickets.find(t=>t.id===id).stage,'Open')
-  assert.equal(result.tickets.find(t=>t.id===id).history.length,3)
+test('promotion, transfer and removal require separate decisions',async()=>{
+  const p=await call('promotion',{username:'alice',title:'Senior',reason:'Excellent work'},lead)
+  await call('staffDecision',{id:p.proposals.find(d=>d.status==='Pending').id,approve:true},manager)
+  const proposal=await call('transfer',{username:'alice',team:'Payments',reason:'New role'},manager)
+  assert.equal((await call('state',{},alice)).me.team,'Backend')
+  await call('staffDecision',{id:proposal.proposals.find(d=>d.status==='Pending').id,approve:true},bob)
+  assert.equal((await call('state',{},alice)).me.team,'Payments')
+  const removal=await call('removeMember',{username:'alice',reason:'Offboarding'},bob)
+  await call('staffDecision',{id:removal.proposals.find(d=>d.status==='Pending').id,approve:true},manager)
   await call('state',{},alice,401)
   await call('login',{username:'alice',password},'',401)
 })

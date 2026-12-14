@@ -45,6 +45,7 @@ function show(i){
 Array.from($('tabs').children).forEach((button,i)=>button.onclick=()=>show(i))
 $('explore').onclick=()=>show(3)
 function overview(){
+  if(workplace) renderIncoming()
   const active=activeCases(),first=active[0]
   $('review').hidden=!first
   setText('urgent',first?.summary||'All incidents resolved')
@@ -57,7 +58,9 @@ function overview(){
   }))
 }
 function corpus(){
-  return library.concat(tickets.filter(t=>t.closed && t.id!==editing?.id).map(t=>({
+  const guides=(workplace?.guides||[]).filter(g=>g.id!==editing?.id)
+  const samples=workplace?.client?.code==='ABC'?library:[]
+  return [...guides,...samples].concat(tickets.filter(t=>t.closed && t.id!==editing?.id && !guides.some(g=>g.id===t.id)).map(t=>({
     title:t.summary,keywords:'',service:t.service,id:t.id,
     steps:t.resolution || t.history[0].split('\n').slice(1).join(' ')
   })))
@@ -72,6 +75,8 @@ function knowledge(){
   const grid=node('div','','articles')
   items.forEach(d=>{
     const box=card(d.title,node('small',matched(d)),node('p',d.steps))
+    const linked=tickets.find(t=>t.id===d.id)
+    if(linked) box.append(action('View case history',()=>openTicket(linked)))
     box.prepend(node('b',d.id+'   /   '+d.service,'tag'))
     grid.append(box)
   })
@@ -87,7 +92,7 @@ function assist(){
   if(!query.trim() || fields.summary.disabled) return
   const suggestion=route(candidates)
   target.append(node('b',suggestion?'Suggested service · '+suggestion:'Manual review · weak or ambiguous match'))
-  if(suggestion && fields.service.value!==suggestion){
+  if(suggestion && services.includes(suggestion) && fields.service.value!==suggestion){
     target.append(action('Use '+suggestion,()=>{fields.service.value=suggestion;assist()}))
   }
   if(best){
@@ -143,13 +148,14 @@ function analytics(){
     ['Mean time to resolution',closed.length?Math.round(average)+' min':'—'],
     ['Resolved within SLA',closed.length?percent(met/closed.length):'—'],
     ['Active cases without owner',active.filter(t=>t.owner==='Unassigned').length]
-  ]),grid,benchmark(),card('Incident history · '+log.length+' events',...tickets.map(t=>{
+  ]),grid,...(workplace.client.code==='ABC'?[benchmark()]:[]),card('Incident history · '+log.length+' events',...tickets.map(t=>{
     const details=node('details')
     details.append(node('summary',t.id+' · '+t.summary),...t.history.map(item=>node('p',item)))
     return details
   })))
 }
 function refreshStudio(){
+  if(workplace?.me.role==='admin') return
   if(view===4) return renderTeam()
   if(view===5) return renderRequests()
   if(view===6) return renderCustomers()

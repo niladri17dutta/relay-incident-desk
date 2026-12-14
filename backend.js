@@ -27,7 +27,7 @@ async function membership(q,id){
   return {team:r?.team||'',lead:r?.leads===1}
 }
 const isCare=membership=>membership.team.toLowerCase()==='customer care'
-const validCategory=(service,level)=>['Payments','Identity','Network','Data platform','Workplace'].includes(service)&&['Critical','High','Medium','Low'].includes(level)
+const validCategory=(available,service,level)=>available.includes(service)&&['Critical','High','Medium','Low'].includes(level)
 const channels=['Email','Phone','Chat','Web','In person']
 function customerFrom(input){
   const name=clean(input.customerName,80),email=clean(input.customerEmail,160).toLowerCase()
@@ -39,26 +39,206 @@ function customerFrom(input){
 async function inbox(q,id){
   return q('SELECT id,created,target,message,seen FROM relay_alerts WHERE recipient=? ORDER BY seen,created DESC,id DESC LIMIT 100',id)
 }
+const {scoped,provision}=require('./storage')
+const defaults=['Payments','Identity','Network','Data platform','Workplace']
+async function categories(q){
+  const names=(await q('SELECT name FROM relay_services ORDER BY name')).map(s=>s.name)
+  return [...new Set([...(q.client.code==='ABC'?defaults:['General']),...names])]
+}
+async function platformView(q,me){
+  const companies=[]
+  for(const client of await q.root('SELECT * FROM platform_clients ORDER BY name')){
+    const [account]=await scoped(q.root,client)("SELECT status,username,last_seen FROM relay_people WHERE role='company'")
+    companies.push({code:client.code,name:client.name,status:account?.status||'Awaiting setup',username:account?.username||'company',lastSeen:Number(account?.last_seen)||null})
+  }
+  return {me:profile(me),companies,events:await q.root('SELECT * FROM platform_audit ORDER BY at_ms DESC LIMIT 100')}
+}
+async function clientAccess(q,input){
+  const code=clean(input.clientCode,20).toUpperCase()
+  check(/^[A-Z][A-Z0-9-]{1,19}$/.test(code)&&code!=='PLATFORM','Use a unique company code of 2–20 characters.',400)
+  let [client]=await q.root('SELECT * FROM platform_clients WHERE code=?',code)
+  if(input.action==='onboard'){
+    const name=clean(input.name,80)
+    check(!client && name,'Company already exists or name missing.',409)
+    client={name,code,space:'c'+token().slice(0,16)}
+    await q.root('INSERT INTO platform_clients VALUES (?,?,?)',code,name,client.space)
+    await provision(scoped(q.root,client))
+  }
+  check(client,'Unknown company.',404)
+  const db=scoped(q.root,client)
+  const [manager]=await db("SELECT * FROM relay_people WHERE role='company'")
+  const id=manager?.id||token()
+  const invitation=token()
+  if(!manager){
+    const [taken]=await db("SELECT id FROM relay_people WHERE username='company'")
+    await db('INSERT INTO relay_people (id,username,display,role,status) VALUES (?,?,?,?,?)',id,taken?'manager-'+token().slice(0,8):'company',client.name+' management','company','pending')
+  }
+  await resetAccess(db,id,invitation)
+  await q.root('INSERT INTO platform_audit VALUES (?,?,?)',token(),Date.now(),(manager?'Reset management access · ':'Onboarded · ')+code)
+  return invitation
+}
+async function resetAccess(q,id,secret){
+  await q('DELETE FROM relay_sessions WHERE person=?',id)
+  await q("UPDATE relay_people SET status='pending',password_hash=NULL,invitation=?,expires=? WHERE id=?",hash(secret),Date.now()+24*hour,id)
+}
+async function personnel(q,me,input,notify,log){
+  const {action}=input
+  const company=me.role==='company'
+  const mine=await membership(q,me.id)
+  check(company||mine.lead)
+  const team=clean(input.team,40)
+  const username=clean(input.username,32).toLowerCase()
+  const [person]=await q("SELECT * FROM relay_people WHERE role='member' AND username=? AND status!='removed'",username)
+  const existing=person?await membership(q,person.id):null
+  const leader=async team=>(await q('SELECT person FROM relay_roster WHERE team=? AND leads=1',team))[0]?.person
+  const manager=(await q("SELECT id FROM relay_people WHERE role='company'"))[0]?.id
+  async function enroll(data,lead){
+    check(!(await q('SELECT id FROM relay_people WHERE username=?',data.username)).length,'Username reserved.',409)
+    const id=token(),secret=token()
+    await q('INSERT INTO relay_people (id,username,display,role,status) VALUES (?,?,?,?,?)',id,data.username,data.display,'member','pending')
+    await q('INSERT INTO relay_roster VALUES (?,?,?)',id,data.team,lead?1:0)
+    await q('INSERT INTO relay_titles VALUES (?,?)',id,data.title)
+    await resetAccess(q,id,secret)
+    await log(me,'Invited '+data.username+' · '+data.team+' · '+data.title)
+    return secret
+  }
+  async function release(id,from){
+    for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',id)){
+      const t=JSON.parse(row.body)
+      if(t.closed) continue
+      t.owner='Unassigned'
+      t.stage='Open'
+      t.version++
+      t.history.unshift(new Date().toISOString()+' · '+label(me)+'\nOwner left '+from+'. Returned to queue.')
+      await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(t),t.id)
+      await notify([await leader(t.team)],t.id,'Incident returned to queue')
+    }
+  }
+  if(action==='reset'){
+    check(person && (company?existing.lead:(!existing.lead && existing.team===mine.team)),'Only the direct manager can reset access.')
+    const secret=token()
+    await resetAccess(q,person.id,secret)
+    await log(me,'Reset access for '+label(person))
+    return secret
+  }
+  if(action==='staffDecision'){
+    const [record]=await q('SELECT body FROM relay_staffing WHERE id=?',clean(input.id,64))
+    check(record,'Proposal unavailable.',404)
+    const d=JSON.parse(record.body)
+    check(d.status==='Pending','This proposal is already decided.',409)
+    check(me.id!==d.author && (d.review==='company'?company:mine.lead && mine.team===d.team))
+    check(typeof input.approve==='boolean','Select a decision.',400)
+    d.reason=clean(input.reason,400)
+    check(input.approve||d.reason,'Explain the decline.',400)
+    let secret
+    if(input.approve){
+      const [source]=await q("SELECT id FROM relay_people WHERE id=? AND status='active'",d.author)
+      check(source,'Proposer no longer active. Decline and resubmit.',409)
+      if(d.review==='company'){
+        const prior=await membership(q,d.author)
+        check(prior.lead && prior.team===d.team,'Proposer is no longer this team’s lead.',409)
+      }
+      if(d.kind==='Hire') secret=await enroll(d,false)
+      else {
+        const [p]=await q("SELECT * FROM relay_people WHERE id=? AND role='member' AND status='active'",d.subject)
+        const before=p && await membership(q,p.id)
+        check(p && !before.lead && before.team===d.from,'Membership changed. Decline this stale proposal.',409)
+        if(d.kind==='Transfer'){
+          await release(p.id,d.from)
+          await q('DELETE FROM relay_roster WHERE person=?',p.id)
+          await q('INSERT INTO relay_roster VALUES (?,?,0)',p.id,d.team)
+        }else if(d.kind==='Remove'){
+          await release(p.id,d.from)
+          await q('DELETE FROM relay_roster WHERE person=?',p.id)
+          await q('DELETE FROM relay_sessions WHERE person=?',p.id)
+          await q("UPDATE relay_people SET status='removed',password_hash=NULL,invitation=NULL WHERE id=?",p.id)
+        }else if(d.kind==='Lead promotion'){
+          await q('UPDATE relay_roster SET leads=0 WHERE team=?',d.team)
+          await q('UPDATE relay_roster SET leads=1 WHERE person=?',p.id)
+        }
+        if(d.kind!=='Remove'){
+          await q('INSERT INTO relay_titles VALUES (?,?) ON CONFLICT(person) DO UPDATE SET title=excluded.title',p.id,d.title)
+          await notify([p.id],'STAFF','Approved · '+d.kind+' · '+d.team)
+        }
+      }
+    }
+    d.status=input.approve?'Approved':'Declined'
+    d.reviewed=Date.now()
+    d.reviewer=label(me)
+    await q('UPDATE relay_staffing SET body=? WHERE id=?',JSON.stringify(d),d.id)
+    await notify([d.author],'STAFF',d.kind+' · '+d.status)
+    await log(me,d.status+' · '+d.kind+' · @'+d.username+' · '+d.team)
+    return secret
+  }
+  check(['hire','newLead','transfer','promotion','removeMember'].includes(action))
+  const display=clean(input.display,50)
+  const title=clean(input.title,60)||(action==='newLead'?'Team lead':'Member')
+  const reason=clean(input.reason,400)
+  const target=company?team:mine.team
+  check(target && (await q('SELECT name FROM relay_teams WHERE name=?',target)).length,'Choose an existing team.',400)
+  const d={id:token(),author:me.id,by:label(me),username,display,title,team:target,status:'Pending',created:Date.now(),review:company?'lead':'company',proposal:reason}
+  if(['hire','newLead'].includes(action)){
+    check(/^[a-z][a-z0-9._-]{2,31}$/.test(username)&&!['company','admin'].includes(username)&&display,'Provide a full name and a valid username.',400)
+    check(!(await q('SELECT id FROM relay_people WHERE username=?',username)).length,'Username reserved.',409)
+    if(action==='newLead'){
+      check(company)
+      check(!await leader(target),'This team already has a lead. A replacement requires a promotion.',409)
+      return enroll(d,true)
+    }
+    d.kind='Hire'
+  }else{
+    check(person && !existing.lead && person.status==='active','Select an active member.',400)
+    d.subject=person.id
+    d.display=person.display
+    d.from=existing.team
+    if(action==='transfer'){
+      check(reason,'Include a transfer reason.',400)
+      check(company && existing.team!==target,'Only company management may initiate transfers.')
+      d.kind='Transfer'
+    }else{
+      check(!company && existing.team===mine.team)
+      check(reason,'Include a reason.',400)
+      d.kind=action==='removeMember'?'Remove':input.lead===true?'Lead promotion':'Promotion'
+    }
+  }
+  const reviewer=company?await leader(target):manager
+  check(reviewer,'Set up management and a receiving lead first.',409)
+  const pending=(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body))
+  check(!pending.some(r=>r.status==='Pending'&&r.username===username),'There is already a pending proposal for this username.',409)
+  await q('INSERT INTO relay_staffing VALUES (?,?)',d.id,JSON.stringify(d))
+  await notify([reviewer],'STAFF',d.kind+' awaiting approval · '+target)
+  await log(me,'Proposed '+d.kind+' · @'+username+' · '+target)
+}
+
 async function snapshot(q,me){
-  const admin=me.role==='admin'
+  if(me.role==='admin') return platformView(q,me)
+  const admin=me.role==='company'
   const mine=await membership(q,me.id)
   const teams=(await q('SELECT name FROM relay_teams ORDER BY name')).map(t=>t.name)
   const rows=admin||mine.lead||isCare(mine)?await q('SELECT * FROM relay_cases'):
     await q('SELECT * FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
   const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
     (mine.lead && JSON.parse(r.body).team===mine.team)||(isCare(mine)&&JSON.parse(r.body).customer)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
-  const people=(await q('SELECT p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person ORDER BY p.username'))
-    .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && p.status==='active'))
-    .map(p=>({...profile(p),lastSeen:admin?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
+  const people=(await q('SELECT j.title,p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person LEFT JOIN relay_titles j ON j.person=p.id WHERE p.role!=\'admin\' ORDER BY p.username'))
+    .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && (p.status==='active'||mine.lead)))
+    .map(p=>({...profile(p),title:p.title||'',lastSeen:(admin||mine.lead)?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
   const events=admin?await q('SELECT actor,message,at_ms FROM relay_events ORDER BY at_ms DESC LIMIT 200'):[]
   const requests=(admin||isCare(mine)?await q('SELECT body FROM relay_requests'):
     await q('SELECT body FROM relay_requests WHERE requester=?',me.id))
     .map(r=>JSON.parse(r.body)).sort((a,b)=>b.created-a.created)
-  const routing=isCare(mine)?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active'"):[]
-  return {me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
+  const routing=isCare(mine)?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND p.role='member'"):[]
+  const proposals=(admin||mine.lead)?(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body)).filter(d=>admin||d.team===mine.team||d.author===me.id).sort((a,b)=>b.created-a.created):[]
+  const incoming=mine.lead?(await q('SELECT body FROM relay_cases')).map(r=>JSON.parse(r.body)).filter(t=>t.handoff?.to===mine.team).map(t=>({id:t.id,team:t.team,summary:t.summary,version:t.version,handoff:t.handoff})):[]
+  const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body))
+  return {guides,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
 }
 
-async function dispatch(q,input,session,ip,bootstrap){
+async function dispatch(root,input,session,ip,bootstrap){
+  const authenticating=['login','activate'].includes(input.action)
+  const code=authenticating?(clean(input.workspace,20)||'ABC').toUpperCase():(session.includes('.')?session.split('.')[0]:'ABC')
+  const [client]=await root('SELECT * FROM platform_clients WHERE code=?',code==='PLATFORM'?'ABC':code)
+  check(client,'Invalid workspace or login.',401)
+  const q=scoped(root,client)
   const now=Date.now()
   const {action}=input
   const username=clean(input.username,32).toLowerCase()
@@ -80,7 +260,8 @@ async function dispatch(q,input,session,ip,bootstrap){
     await q('INSERT INTO relay_events VALUES (?,?,?,?)',token(),now,label(actor),message)
   }
   async function start(person){
-    const secret=token()
+    check(code!=='PLATFORM'||person.role==='admin','Use your company code.',403)
+    const secret=client.code+'.'+token()
     await q('DELETE FROM relay_sessions WHERE expires<=?',now)
     await q('INSERT INTO relay_sessions VALUES (?,?,?)',hash(secret),person.id,now+8*hour)
     await q('UPDATE relay_people SET last_seen=? WHERE id=?',now,person.id)
@@ -109,7 +290,7 @@ async function dispatch(q,input,session,ip,bootstrap){
     const code=hash(clean(input.code,100))
     const [admin]=await q("SELECT id FROM relay_people WHERE role='admin'")
     let person
-    if(!admin && bootstrap && code===bootstrap){
+    if(client.code==='ABC' && !admin && bootstrap && code===bootstrap){
       person={id:token(),username:'admin',display:'Administrator',role:'admin'}
       await q('INSERT INTO relay_people (id,username,display,role,status) VALUES (?,?,?,?,?)',person.id,'admin',person.display,'admin','pending')
     } else {
@@ -124,7 +305,14 @@ async function dispatch(q,input,session,ip,bootstrap){
   }
   const [me]=await q("SELECT p.* FROM relay_people p JOIN relay_sessions s ON s.person=p.id WHERE s.digest=? AND s.expires>? AND p.status='active'",sessionId,now)
   check(me,'Sign in to continue.',401)
-  const admin=me.role==='admin'
+  const admin=me.role==='company'
+  if(me.role==='admin'){
+    if(['onboard','resetCompany'].includes(action)){
+      const invite=await clientAccess(q,input)
+      return {data:{...await platformView(q,me),invite}}
+    }
+    check(['state','password'].includes(action),'The platform administrator manages companies only.')
+  }
   if(action==='inbox'||action==='read'){
     if(action==='read'){
       if(input.all===true) await q('UPDATE relay_alerts SET seen=1 WHERE recipient=? AND seen=0',me.id)
@@ -133,87 +321,88 @@ async function dispatch(q,input,session,ip,bootstrap){
     return {data:{alerts:await inbox(q,me.id),user:me.id}}
   }
   let invite
-  if(action==='createTeam'){
+  if(['hire','newLead','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
+    invite=await personnel(q,me,input,notify,log)
+  } else if(action==='createService'){
+    check(admin)
+    const name=clean(input.name,50)
+    check(name && !(await categories(q)).some(n=>n.toLowerCase()===name.toLowerCase()),'Provide a unique service name.',400)
+    await q('INSERT INTO relay_services VALUES (?)',name)
+    await log(me,'Added service '+name)
+  } else if(action==='createTeam'){
     check(admin)
     const name=clean(input.team,40).replace(/\s+/g,' ')
     check(/^[a-z0-9][a-z0-9 &._+-]{1,39}$/i.test(name),'Enter a team name of 2–40 characters.',400)
     check(!(await q('SELECT name FROM relay_teams WHERE lower(name)=lower(?)',name)).length,'This team already exists.',409)
     await q('INSERT INTO relay_teams VALUES (?)',name)
     await log(me,'Created team '+name)
-  } else if(action==='assignTeam'){
-    check(admin)
-    const [person]=await q("SELECT * FROM relay_people WHERE username=? AND role='member' AND status!='removed'",username)
-    check(person,'Member unavailable.',404)
-    const team=clean(input.team,40)
-    check(input.team===team && (!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length),'Select a valid team.',400)
-    const lead=input.lead===true
-    check(!lead||(team && person.status==='active'),'Select an active team member as lead.',400)
-    const before=await membership(q,person.id)
-    if(lead){
-      const [current]=await q('SELECT p.username FROM relay_roster r JOIN relay_people p ON r.person=p.id WHERE r.team=? AND r.leads=1',team)
-      if(current && current.username!==username){
-        check(input.replace===current.username,'Refresh and confirm the existing lead replacement.',409)
-        await q('UPDATE relay_roster SET leads=0 WHERE team=?',team)
-        await log(me,'Returned @'+current.username+' to member in '+team)
-      }
-    }
-    await q('DELETE FROM relay_roster WHERE person=?',person.id)
-    if(team) await q('INSERT INTO relay_roster VALUES (?,?,?)',person.id,team,lead?1:0)
-    if(before.team && before.team!==team){
-      for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',person.id)){
-        const t=JSON.parse(row.body)
-        if(t.closed || t.team!==before.team) continue
-        t.owner='Unassigned'
-        t.stage='Open'
-        t.version++
-        t.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nOwner moved teams. Returned to '+before.team+'.')
-        await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(t),t.id)
-        await notify([await leadId(t.team)],t.id,'Incident returned to your queue')
-      }
-    }
-    await log(me,label(person)+' → '+(team||'No team')+(lead?' · Lead':' · Member'))
   } else if(action==='password'){
     check(password.trim().length>=12,'Use 12–128 characters.',400)
     check(typeof input.current==='string' && input.current.length<=128 && await matches(input.current,me.password_hash),'Current password incorrect.',400)
     await q('UPDATE relay_people SET password_hash=? WHERE id=?',await digest(password),me.id)
     await q('DELETE FROM relay_sessions WHERE person=? AND digest<>?',me.id,sessionId)
     await log(me,'Changed password and ended other sessions')
-  } else if(['invite','remove','reset'].includes(action)){
-    check(admin)
-    let [person]=await q('SELECT * FROM relay_people WHERE username=?',username)
-    if(action==='invite'){
-      const display=clean(input.display,50)
-      check(!person,'Username already reserved. Use a different username.',409)
-      check(/^[a-z][a-z0-9._-]{2,31}$/.test(username)&&display,'Enter a name and a 3–32 character username starting with a letter.',400)
-      person={id:token(),display,username,role:'member'}
-      await q('INSERT INTO relay_people (id,username,display,role,status) VALUES (?,?,?,?,?)',person.id,username,display,'member','pending')
+  } else if(['handoff','decideHandoff','cancelHandoff','publishGuide'].includes(action)){
+    const mine=await membership(q,me.id)
+    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
+    check(row && !admin)
+    const t=JSON.parse(row.body)
+    const manages=mine.lead && mine.team===t.team
+    const assigned=row.assignee===me.id
+    const reason=clean(input.reason,1000)
+    check(input.version===t.version,'The case changed. Refresh first.',409)
+    if(action==='publishGuide'){
+      check(manages && t.closed,'Only the responsible lead can publish a resolved case.')
+      const title=clean(input.title,100)
+      check(title && reason && !/@/.test(title+reason),'Write a reusable title and solution without contact details.',400)
+      const guide={id:t.id,service:t.service,title,steps:reason,keywords:'',team:t.team}
+      await q('INSERT INTO relay_guides VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',t.id,JSON.stringify(guide))
+      await log(me,'Published company guide from '+t.id)
+      return {data:await snapshot(q,me)}
     }
-    check(person && person.role==='member' && person.status!=='removed','Unavailable account.',400)
-    await q('DELETE FROM relay_sessions WHERE person=?',person.id)
-    if(action==='remove'){
-      await q('DELETE FROM relay_roster WHERE person=?',person.id)
-      await q("UPDATE relay_people SET status='removed',password_hash=NULL,invitation=NULL,expires=NULL WHERE id=?",person.id)
-      for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',person.id)){
-        const ticket=JSON.parse(row.body)
-        if(ticket.closed) continue
-        ticket.owner='Unassigned'
-        ticket.stage='Open'
-        ticket.version++
-        ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nOwner removed. Returned to queue.')
-        await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(ticket),ticket.id)
-        await notify([await leadId(ticket.team)],ticket.id,'Incident returned to your queue')
+    check(!t.closed,'Reopen the case first.',409)
+    let message
+    if(action==='handoff'){
+      check((assigned||manages) && !t.handoff)
+      const to=clean(input.to,40)
+      const next=await leadId(to)
+      check(next && to!==t.team && reason,'Choose another team with an active lead and include a reason.',400)
+      t.handoff={to,reason,at:now,by:label(me)}
+      message='Requested handoff to '+to+' · '+reason
+      await notify([next],t.id,'Review incoming handoff')
+    }else{
+      const h=t.handoff
+      check(h,'No pending handoff.',409)
+      if(action==='cancelHandoff'){
+        check(assigned||manages)
+        message='Cancelled handoff to '+h.to
+      }else{
+        check(mine.lead && mine.team===h.to)
+        check(typeof input.approve==='boolean' && (input.approve||reason),'Give a reason for declining.',400)
+        message=(input.approve?'Accepted':'Declined')+' handoff to '+h.to+' · '+reason
+        if(input.approve){
+          const username=clean(input.username,32)
+          const [next]=await q("SELECT p.* FROM relay_people p JOIN relay_roster r ON p.id=r.person WHERE r.team=? AND p.username=? AND p.status='active'",mine.team,username||me.username)
+          check(next,'Choose an active teammate.',400)
+          await notify([row.assignee,await leadId(t.team),row.reporter],t.id,'Handoff accepted · '+h.to)
+          t.team=h.to
+          t.owner=label(next)
+          row.assignee=next.id
+          t.stage='In progress'
+          await notify([next.id],t.id,'Transferred incident assigned to you')
+        }else await notify([row.assignee,await leadId(t.team)],t.id,'Handoff declined')
       }
-      await log(me,'Removed '+label(person))
-    } else {
-      invite=token()
-      await q("UPDATE relay_people SET status='pending',password_hash=NULL,invitation=?,expires=? WHERE id=?",hash(invite),now+24*hour,person.id)
-      await log(me,(action==='invite'?'Invited ':'Reset access for ')+label(person))
+      delete t.handoff
     }
+    t.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\n'+message)
+    t.version++
+    await q('UPDATE relay_cases SET body=?,assignee=? WHERE id=?',JSON.stringify(t),row.assignee,t.id)
+    await log(me,action+' · '+t.id)
   } else if(action==='contact'){
     const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
     const mine=await membership(q,me.id)
     const ticket=row && JSON.parse(row.body)
-    check(ticket?.customer && (admin||isCare(mine)||row.assignee===me.id||(mine.lead && mine.team===ticket.team)))
+    check(ticket?.customer && (isCare(mine)||row.assignee===me.id||(mine.lead && mine.team===ticket.team)))
     check(ticket.version===input.version,'This case changed. Refresh before logging the interaction.',409)
     const text=clean(input.text,1000),channel=clean(input.channel,20),outcome=clean(input.outcome,40)
     const due=clean(input.due,10)
@@ -232,7 +421,7 @@ async function dispatch(q,input,session,ip,bootstrap){
     check(!isCare(mine),'Customer Care can create incidents directly.')
     const summary=clean(input.summary,100),details=clean(input.details,1500)
     const {service,level}=input
-    check(summary && details && validCategory(service,level),'Enter a summary, impact, service and priority.',400)
+    check(summary && details && validCategory(await categories(q),service,level),'Enter a summary, impact, service and priority.',400)
     const request={id:'REQ-'+token().slice(0,10).toUpperCase(),created:now,requester:label(me),
       summary,details,service,level,customer:customerFrom(input),status:'Pending',team:mine.team}
     await q('INSERT INTO relay_requests VALUES (?,?,?)',request.id,me.id,JSON.stringify(request))
@@ -271,18 +460,19 @@ async function dispatch(q,input,session,ip,bootstrap){
     check(row||isCare(mine),'Only Customer Care can create incidents. Submit a request instead.')
     const team=input.team===undefined?(old?old.team||'':mine.team):clean(input.team,40)
     check(!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Unknown team.',400)
-    if(!admin && row) check(team===(old?old.team||'':mine.team),'Only administrators can change team routing.')
-    const manages=admin||(!row && isCare(mine))||(mine.lead && team===mine.team)
+    if(row) check(team===(old.team||''),'Request a handoff to change teams.')
+    check(!admin,'Management has read-only access to incident records.')
+    const manages=(!row && isCare(mine))||(mine.lead && team===mine.team)
     check(!row||manages||row.reporter===me.id||row.assignee===me.id)
     check(!old||old.version===input.version,'Ticket changed. Close the editor and refresh.',409)
     const summary=clean(input.summary,100),note=clean(input.note,1500)
     const {service,level,stage}=input
-    check(validCategory(service,level)&&['Open','In progress','Resolved'].includes(stage),'Invalid ticket fields.',400)
+    check(validCategory(await categories(q),service,level)&&['Open','In progress','Resolved','Pending'].includes(stage),'Invalid ticket fields.',400)
     let owner=clean(input.owner,100)
     let assignee=null
     if(!manages){
       if(row){
-        check(owner===old.owner,'Only the admin or team lead can reassign tickets.')
+        check(owner===old.owner,'Only your team lead can reassign tickets.')
         check(row.assignee===me.id || (stage===old.stage && level===old.level && summary===old.summary && service===old.service),'Only the assigned person can change this ticket. You can add notes.')
         assignee=row.assignee
       } else {
@@ -290,23 +480,31 @@ async function dispatch(q,input,session,ip,bootstrap){
         assignee=owner==='Unassigned'?null:me.id
       }
     } else if(owner!=='Unassigned'){
-      const candidate=(await q("SELECT * FROM relay_people WHERE status='active'")).find(p=>label(p)===owner)
+      const candidate=(await q("SELECT * FROM relay_people WHERE status='active' AND role='member'")).find(p=>label(p)===owner)
       if(team && candidate && owner!==old?.owner) check((await membership(q,candidate.id)).team===team,'Owner must belong to the selected team.')
       if(team && old && old.team!==team && candidate) check((await membership(q,candidate.id)).team===team,'Select an owner from the new team.')
       check(candidate||old?.owner===owner,'Choose an active owner.',400)
       check(candidate||stage==='Resolved','Reassign this ticket to an active person.',400)
       assignee=candidate?.id||row.assignee
     }
+    if(stage==='Pending' && old?.stage!=='Pending') check(note,'Record what is pending.',400)
+    if(old?.handoff) check(stage!=='Resolved','Complete or cancel the pending handoff first.',409)
     const values={summary,service,level,stage,owner,team}
     const error=validate(values,note,old?.stage)
     check(!error,error,400)
     const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:request?.requester||label(me)}
+    if(!row) check(team,'Choose a receiving team.',400)
     if(!row) ticket.customer=request?request.customer||null:customerFrom(input)
     const previousTeam=ticket.team
     const previousStage=ticket.stage
     const changed=Object.keys(values).filter(k=>ticket[k]!==values[k]).map(k=>k+' → '+values[k])
     check(changed.length||note,'Add a note or make a change.',400)
-    if(stage==='Resolved' && !ticket.closed) ticket.resolution=note
+    if(ticket.closed && stage!=='Resolved'){
+      await q('DELETE FROM relay_guides WHERE id=?',ticket.id)
+      delete ticket.resolution
+      delete ticket.resolvedBy
+    }
+    if(stage==='Resolved' && !ticket.closed){ticket.resolution=note;ticket.resolvedBy=label(me)}
     ticket.closed=stage==='Resolved'?ticket.closed||now:null
     ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\n'+[changed.join(' · '),note].filter(Boolean).join('\n'))
     if(request){
@@ -319,6 +517,10 @@ async function dispatch(q,input,session,ip,bootstrap){
       await notify([requester],request.id,'Request approved · '+ticket.id)
       await log(me,'Approved '+request.id+' → '+ticket.id)
     }
+    if(row && (note||stage!==previousStage)){
+      ticket.responses ||= []
+      ticket.responses.unshift({actor:label(me),at:now,stage,text:note})
+    }
     ticket.version++
     Object.assign(ticket,values)
     if(row) await q('UPDATE relay_cases SET assignee=?,body=? WHERE id=?',assignee,JSON.stringify(ticket),ticket.id)
@@ -328,6 +530,9 @@ async function dispatch(q,input,session,ip,bootstrap){
       const lead=await leadId(team)
       if(lead) recipients.set(lead,(!row||previousTeam!==team)?'New incident in your team':'Team assignment updated')
       if(assignee && (!row||row.assignee!==assignee)) recipients.set(assignee,lead===assignee?'Team incident assigned to you':'Incident assigned to you')
+    }
+    if(row && previousStage===stage && note){
+      for(const id of [row.reporter,assignee,await leadId(team)].filter(Boolean)) if(id!==me.id&&!recipients.has(id)) recipients.set(id,'Response added to incident')
     }
     if(row && previousStage!==stage){
       const interested=[row.reporter,assignee,await leadId(team)]

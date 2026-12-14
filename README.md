@@ -2,17 +2,17 @@
 
 [Introduction](https://relay-incident-desk-theta.vercel.app/) · [Workplace sign in](https://relay-incident-desk-theta.vercel.app/#login)
 
-A full-stack incident service with one administrator, invitation-only membership, shared tickets, retrieval-assisted triage and queue simulations. The public introduction offers sign-in and activation. All ticket views require authentication.
+A full-stack incident service with separate client workspaces, invitation-only membership, shared tickets, retrieval-assisted triage and queue simulations. The public introduction offers sign-in and activation. All ticket views require authentication.
 
 ## Incident intake
 
-Only active Customer Care members can create incidents directly. Other staff, including administrators and leads, submit **Request incident** with the service, priority and impact. The **Requests** tab shows their own decisions. Administrators can monitor all requests.
+Only active Customer Care members can create incidents directly. Other staff, including company managers and leads, submit **Request incident** with the service, priority and impact. The **Requests** tab shows their own decisions. Company managers can monitor all requests.
 
 Customer Care reviews pending requests oldest first. Approval routes one open incident to a receiving team with an optional owner. Its SLA starts on approval. The original requester can follow the linked ticket. Declining requires a reason. Requests and decisions are stored in PostgreSQL and refresh with the workspace.
 
 ## Customer cases and notifications
 
-Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. The Customers tab groups accessible cases by normalized email address. Shared email addresses therefore appear together. Customer Care and administrators can see customer cases across teams. Other users see only the cases in their existing scope.
+Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. The Customers tab groups accessible cases by normalized email address. Shared email addresses therefore appear together. Customer Care and company managers can see customer cases across teams. Other users see only the cases in their existing scope.
 
 Use **Log contact** to record a conversation, schedule a follow-up, mark a case as waiting for the customer or confirm resolution. Follow-up due uses the latest interaction date and the viewer's calendar day. No outbound message is sent. Keep passwords and payment details out of notes.
 
@@ -20,14 +20,18 @@ The bell opens an account-specific inbox. New requests alert active Customer Car
 
 The visible app polls every 25 seconds and on return to the tab. The inbox displays up to 100 alerts, unread first. Delivery is in-app only. Earlier events are not backfilled.
 
-## Roles and workflow
+## Company setup and approvals
 
-- The administrator sees all incidents, owners, member states, analytics and recent activity. Under **People**, add a display name and unique username. Pass the one-time activation code privately to the member. Codes expire after 24 hours.
-- Members use **Sign in → Activate account** to set their own password. Later logins use username and password. They see tickets they reported or own. Reporters can append notes. Assignees can edit and resolve. Admins route tickets across teams. Leads can view and reassign tickets routed to their team.
-- **Reset access** invalidates a member’s sessions, password and previous code. **Remove** deactivates the account, preserves attribution and returns unresolved assignments to the queue. Removed usernames remain reserved.
-- Under People, create teams or use Backend, Frontend and Payments. Choose Assign team or Edit team beside a member. Each person has one primary team and each team has at most one lead. Moving someone returns their open team assignments to the original queue. Existing tickets without a team stay private to their reporter, assignee and admin until the admin routes them.
-- The Account menu supports sign-out and password changes. The People page shows the most recent 200 events. Ticket histories are retained. Passwords, session secrets and invitation codes cannot be read from the directory.
-- Shared data refreshes on demand and approximately once per minute when idle. Concurrent ticket writes require the current version.
+1. Use PLATFORM and admin to sign in with the existing administrator password. Open Client companies. ABC retains the original workplace. Select Set up management for ABC, or Onboard company to provision a new client. Share the company code, username and one-time code privately.
+2. Management opens Activate account, enters its company code and activation code, then chooses a password. Subsequent logins use the company code, username and password. Management can review company cases and activity, create service categories and teams, and invite a lead for each vacant team. Start with Customer Care.
+3. Under My team, leads can propose a hire, promotion, successor or removal for management review. Management can also propose a hire or transfer for the receiving lead to review. The approving user receives the activation code for hires. Nobody approves their own proposal. A transfer or removal releases open work to the original team. A successor takes over leadership and the former lead stays on the team.
+4. Reset access signs the target out and issues a single-use code valid for 24 hours. The platform administrator resets company access, management resets leads and leads reset their own members. Users choose their own passwords.
+
+## Complaint lifecycle
+
+Customer Care routes complaints. Leads assign team work. Assignees record responses and can flag Pending with a reason or mark Resolved with a resolution. The owner or responsible lead may request a handoff. The receiving lead accepts and assigns or declines with a reason. The same incident retains the conversation, decisions and status changes. Refresh the queue for new work. Concurrent edits require the latest case version.
+
+Runbooks searches resolved cases visible to the user and company guides. The responsible lead can publish a reusable guide after removing identifying information. Reopening withdraws the guide. Review the text manually before publishing. Staff counts reflect recorded activity in visible cases, not time worked or an automatic recommendation for promotion.
 
 ## Run locally
 
@@ -37,20 +41,20 @@ Use Node.js 24. Run npm test for the unit and HTTP integration suites. Run npm s
 
 Vercel runs build.js to copy only frontend assets into public/. The /api/relay Node function uses pg and a production-only DATABASE_URL from Neon PostgreSQL. For a separate deployment set RELAY_SETUP_HASH to the SHA-256 hex digest of a new cryptographically random 32-byte hex activation string. Keep the original string offline. The default project-specific digest only works before the first admin exists. Never commit an activation string or database URL.
 
-The storage adapter initializes nine SQL tables for people, sessions, cases, activity, throttling, teams, requests, alerts and membership. A workspace transaction lock serializes changes for a small team. Passwords use salted scrypt. The API checks roles, ticket visibility and session validity on every private request. Production cookies are Secure, HttpOnly and SameSite=Strict and expire after eight hours. GET /api/relay reports database readiness without returning user data.
+The database registers clients and keeps separate server-selected tables per company. ABC keeps the original tables. A single transaction lock serializes writes and reads across clients. Passwords use salted scrypt. The API checks roles, ticket visibility and session validity on every private request. Production cookies are Secure, HttpOnly and SameSite=Strict and expire after eight hours. GET /api/relay reports database readiness without returning user data.
 
 This portfolio implementation targets small teams. The server returns a complete authorized snapshot, stores ticket history in each case and serializes transactions. Larger deployments would need pagination, narrower locking, monitoring, managed identity and tested recovery. There is no automated email delivery or self-service administrator recovery. Use fictional data for evaluation.
 
 ## Technical design
 
 - HTML5, responsive CSS Grid, vanilla JavaScript and browser storage. No external inference requests, keys or build dependencies.
-- **engine.js** builds a sparse binary TF–IDF index from 15 authored runbooks plus locally resolved incident summaries. Each token receives weight 1 + ln((1 + N)/(1 + document frequency)). Cosine similarity ranks evidence. The top three neighbours vote by squared similarity. The classifier defers when the top similarity is below 0.22 or the best vote is less than 1.4 times the runner-up. Active-case similarity of at least 0.45 flags a possible duplicate. These thresholds are heuristic. A person chooses the final service.
+- **engine.js** builds a sparse binary TF–IDF index from company guides and accessible resolutions. ABC also includes 15 authored examples. Each token receives weight 1 + ln((1 + N)/(1 + document frequency)). Cosine similarity ranks evidence. The top three neighbours vote by squared similarity. The classifier defers when the top similarity is below 0.22 or the best vote is less than 1.4 times the runner-up. Active-case similarity of at least 0.45 flags a possible duplicate. These thresholds are heuristic. A person chooses the final service.
 - **Capacity lab** uses a seeded pseudo-random generator and 1,000 independent service-time samples per ticket. For each trial, the next job goes to the earliest available agent. Dispatch policies share the same per-ticket draws. The dashboard reports expected missed deadlines, per-ticket risk and the 90th percentile of the time until the backlog clears. The model assumes identical agents, exponential remaining work, no arrivals, no preemption and no shift boundaries. It is a scenario model, not a calibrated forecast.
 - **rules.js** defines 1, 4, 8 and 24 elapsed-hour deadlines from creation. Reopening keeps the original creation time. **app.js** handles queue state, notes, validation, persistence and CSV escaping. **studio.js** connects the analytical views to that state.
 
 ## Evaluation and limitations
 
-The built-in evaluation uses 15 synthetic queries, three per service, excluded from the index. The baseline routes 13 correctly and defers two. These hand-authored examples overlap the vocabulary of the corpus. They are suitable for regression checks only. A realistic study would use anonymised incidents split by time, measure per-class precision and recall, and backtest simulated risk against observed outcomes.
+The ABC evaluation uses 15 synthetic queries, three per service, excluded from the index. The baseline routes 13 correctly and defers two. These hand-authored examples overlap the vocabulary of the corpus. They are suitable for regression checks only. A realistic study would use anonymised incidents split by time, measure per-class precision and recall, and backtest simulated risk against observed outcomes.
 
 This is lexical retrieval with a nearest-neighbour classifier. It does not generate text or use an LLM. Results can miss synonyms and depend on the quality of local resolutions. The private workplace only indexes cases available to the signed-in user.
 
