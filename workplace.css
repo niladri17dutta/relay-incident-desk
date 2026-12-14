@@ -24,3 +24,34 @@
 #editor :disabled{opacity:.8}
 @media(max-width:600px){.tabs{gap:8px}.tabs button{padding:12px 0}.invite label{flex-basis:100%}.person{gap:8px}.actions{width:100%}.event{display:grid;gap:4px}nav strong{padding-right:5px}}
 
+
+body:has(#welcome:not([hidden])){background:#0c2134;color:white;min-height:100vh}
+body:has(#welcome:not([hidden])) header{border-bottom:1px solid #254355}
+#welcome{width:min(1140px,92%);margin:auto}
+#welcome[hidden]{display:none}
+.intro{display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:36px;padding:clamp(50px,8vh,108px) 0}
+.pitch small{font-size:11px;color:#9ce8c9;letter-spacing:2px;font-weight:700}
+.pitch h1{font-size:clamp(46px,5.6vw,80px);line-height:1.04;letter-spacing:-.05em;margin:20px 0}
+.pitch em{font-style:normal;color:#a5f3d3}
+.pitch p,.benefits p{color:#bdd0dc;line-height:1.65}
+.pitch p{font-size:17px;max-width:475px}
+.entry{display:flex;gap:12px;margin:32px 0 12px;flex-wrap:wrap}
+.entry button{padding:14px 20px;border-color:#46647a;background:transparent}
+#enter{background:#a5f3d3;color:#0c2134;border-color:transparent}
+#enter:hover{background:#d1ffed}
+#join:hover,#account:hover{background:#214059}
+.routing{width:100%;max-height:395px}
+.benefits{border-top:1px solid #345062;display:grid;grid-template-columns:repeat(3,1fr);gap:40px;padding:32px 0}
+.benefits b{color:#a5f3d3;display:block;margin-bottom:10px;font-size:16px}
+body dialog{color:#182c32}
+.teamList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+.teamTile{padding:16px;border-radius:12px;background:#eff6f5;overflow-wrap:anywhere}
+.teamTile small{display:block;color:#00684e;margin:5px 0}
+.teamTile p{font-size:13px}
+.roleChoice{display:flex;gap:10px;align-items:center;margin:18px 0}
+.roleChoice input{width:auto;margin:0}
+dialog button+button{margin-left:10px}
+.invite>input{flex:1}
+#people .actions button:first-child{color:#076f59}
+@media(max-width:850px){.intro{grid-template-columns:1.25fr 1fr;gap:10px}.benefits{gap:18px}.pitch p{font-size:15px}}
+@media(max-width:670px){.intro,.benefits{grid-template-columns:1fr}.routing{max-height:200px}.intro{padding:42px 0 16px}.entry button{padding:12px}.benefits{padding-top:20px}}

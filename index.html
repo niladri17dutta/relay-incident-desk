@@ -4,8 +4,25 @@
 <title>Relay · Incident desk</title><link rel="stylesheet" href="style.css">
 <script defer src="rules.js"></script><script defer src="engine.js"></script><script defer src="app.js"></script><script defer src="studio.js"></script><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="workplace.css"><script defer src="workplace.js"></script></head>
 <body>
-<header><nav><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#adf5cb"/><path d="M4 17h6l4-10 5 18 4-10h5" fill="none" stroke="#123b36" stroke-width="3" stroke-linejoin="round"/></svg> Relay</strong><span>Service operations</span><small id="identity">Demo</small><button id="account">Sign in</button></nav></header>
-<main>
+<header><nav><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#adf5cb"/><path d="M4 17h6l4-10 5 18 4-10h5" fill="none" stroke="#123b36" stroke-width="3" stroke-linejoin="round"/></svg> Relay</strong><span>Service operations</span><small id="identity"></small><button id="account">Sign in</button></nav></header>
+<section id="welcome" aria-labelledby="introTitle">
+<div class="intro"><div class="pitch"><small>RELAY &nbsp; / &nbsp; INCIDENT MANAGEMENT</small>
+<h1 id="introTitle">From first alert<br>to <em>resolution.</em></h1>
+<p>Route incidents to the right team, track service deadlines and find a recovery plan in one shared workspace.</p>
+<div class="entry"><button id="enter">Sign in to Relay &nbsp; →</button><button id="join">Activate account</button></div>
+<p id="notice" role="status"></p></div>
+<svg class="routing" viewBox="0 0 440 350" aria-hidden="true">
+<defs><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#39616c"/></pattern></defs>
+<rect width="440" height="350" fill="url(#dots)"/>
+<g stroke="#62c8ac" stroke-width="2" fill="none"><path d="M70 175H182M224 175H270Q290 175 290 155V77Q290 57 311 57H344M224 175H344M224 175H270Q290 175 290 195V273Q290 293 311 293H344"/>
+<circle cx="200" cy="175" r="59" stroke-opacity=".3"/><circle cx="200" cy="175" r="82" stroke-opacity=".16"/></g>
+<g fill="#112e41" stroke="#5b8792"><rect x="16" y="146" width="58" height="58" rx="16"/><rect x="338" y="28" width="86" height="58" rx="13"/><rect x="338" y="146" width="86" height="58" rx="13"/><rect x="338" y="264" width="86" height="58" rx="13"/></g>
+<rect x="160" y="135" width="80" height="80" rx="21" fill="#a5f3d3"/>
+<g stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M174 176H186L196 151L207 199L217 174H227" stroke="#0b3441" stroke-width="6"/>
+<path d="M45 161V177M45 187V188" stroke="#ffbc79" stroke-width="5"/>
+<path d="M370 49L361 57L370 65M392 49L401 57L392 65M384 45L378 69M363 167H399V183H363ZM363 174H399M367 293L377 303L395 283" stroke="#a5f3d3" stroke-width="3"/></g></svg></div>
+<div class="benefits"><article><b>01 / Team queues</b><p>Assign an owner and keep handoffs visible to the team lead.</p></article><article><b>02 / Recovery guides</b><p>Search runbooks and learn from incidents your team has resolved.</p></article><article><b>03 / Capacity planning</b><p>Compare staffing scenarios and see which deadlines are at risk.</p></article></div></section>
+<main hidden id="workspace">
 <div class="tabs" id="tabs"><button>Overview</button><button>Runbooks</button><button>Capacity lab</button><button>Analytics</button><button id="teamTab" hidden>People</button></div>
 <div class="bar"><div><h1 id="title">Incident desk</h1><div id="date"></div></div><button id="add" class="primary">＋ New incident</button></div>
 <div id="scope" hidden><span id="scopeText"></span><button id="sync">Refresh</button></div><p id="warning" role="alert"></p>
@@ -14,7 +31,7 @@
 <section class="feature"><div class="bar"><small>TRIAGE PRIORITY</small><span id="clock"></span></div><h2 id="urgent"></h2><p id="context"></p><button id="review">Investigate →</button></section>
 <section class="panel plot"><div class="bar"><h2>Active by service</h2><button id="explore">Analytics ↗</button></div><div id="mix"></div></section></div>
 <section class="panel"><div class="bar"><h2>Incident queue <small id="count" aria-live="polite"></small></h2><button id="download">↓ Export CSV</button></div>
-<div class="filters"><input type="search" id="search" aria-label="Search incidents" placeholder="Search by ID, summary or owner…"><select id="status" aria-label="Status"></select><select id="priority" aria-label="Priority"></select><select id="sort" aria-label="Sort by"><option>SLA deadline</option><option>Newest first</option><option>Priority first</option></select><button id="clear">Clear</button></div>
+<div class="filters"><input type="search" id="search" aria-label="Search incidents" placeholder="Search by ID, summary or owner…"><select id="status" aria-label="Status"></select><select id="teamFilter" aria-label="Filter by team"><option value="">All teams</option></select><select id="priority" aria-label="Priority"></select><select id="sort" aria-label="Sort by"><option>SLA deadline</option><option>Newest first</option><option>Priority first</option></select><button id="clear">Clear</button></div>
 <table><thead><tr><th>Incident</th><th>Priority</th><th>Status</th><th>Owner</th><th>SLA target</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="empty" hidden>No tickets here yet. Create an incident or clear the filters.</p></section>
 </div>
@@ -26,12 +43,12 @@
 <label>Queue policy<select id="policy"><option value="due">Earliest deadline</option><option value="priority">Highest priority</option><option value="created">Oldest first</option></select></label></div></section>
 <div id="simulation"></div></div>
 <div id="analytics" hidden></div>
-<div id="people" hidden></div><footer><span id="mode">Fictional data · Changes stay in this browser</span> <button id="reset">Reset demo</button></footer>
+<div id="people" hidden></div><footer><span id="mode"></span></footer>
 </main>
 <dialog id="editor"><form id="ticketForm"><div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Close">✕</button></div>
 <label>Summary<input name="summary" required pattern=".*\S.*" maxlength="100" placeholder="What went wrong?"></label>
 <p id="reporter"></p><div id="assist"></div><div class="pair"><label>Service<select name="service"></select></label><label>Priority<select name="level"></select></label>
-<label>Owner<select name="owner"></select></label><label>Status<select name="stage"></select></label></div>
+<label>Team<select name="team"></select></label><label>Owner<select name="owner"></select></label><label>Status<select name="stage"></select></label></div>
 <p id="due"></p><label><span id="noteLabel">Work note</span><textarea name="note" maxlength="1500" rows="3"></textarea></label>
 <p role="alert" id="error"></p><button class="primary">Save incident</button><section id="history"></section></form></dialog>
 <dialog id="access" aria-labelledby="accessTitle">

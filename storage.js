@@ -1,6 +1,10 @@
 'use strict'
 const schema=[
   'CREATE TABLE IF NOT EXISTS relay_people (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL, password_hash TEXT, invitation TEXT, expires BIGINT, last_seen BIGINT)',
+  'CREATE TABLE IF NOT EXISTS relay_teams (name TEXT PRIMARY KEY)',
+  "INSERT INTO relay_teams VALUES ('Backend'),('Frontend'),('Payments') ON CONFLICT DO NOTHING",
+  'CREATE TABLE IF NOT EXISTS relay_roster (person TEXT PRIMARY KEY REFERENCES relay_people(id), team TEXT NOT NULL REFERENCES relay_teams(name), leads INTEGER NOT NULL)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS relay_one_lead ON relay_roster(team) WHERE leads=1',
   'CREATE TABLE IF NOT EXISTS relay_sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES relay_people(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_cases (id TEXT PRIMARY KEY, reporter TEXT REFERENCES relay_people(id), assignee TEXT REFERENCES relay_people(id), body TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_events (id TEXT PRIMARY KEY, at_ms BIGINT NOT NULL, actor TEXT NOT NULL, message TEXT NOT NULL)',

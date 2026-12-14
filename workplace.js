@@ -21,18 +21,25 @@ function applyState(data){
   if(workplace && workplace.me.id!==data.me.id){location.reload();return}
   const first=!workplace
   revision++
-  workplace={me:data.me,people:data.people,events:data.events}
+  workplace={me:data.me,people:data.people,events:data.events,teams:data.teams}
   const admin=data.me.role==='admin'
   tickets=data.tickets
   owners.splice(0,owners.length,'Unassigned',...data.people.filter(p=>p.status==='active').map(accountName))
   fields.owner.replaceChildren()
   options(fields.owner,owners)
-  $('reset').hidden=true
-  $('teamTab').hidden=!admin
+  $('welcome').hidden=true
+  $('workspace').hidden=false
+  const filter=$('teamFilter'),selected=filter.value
+  filter.replaceChildren(new Option('All teams',''),new Option('No team','-'))
+  options(filter,data.teams)
+  filter.value=selected
+  $('teamTab').textContent=admin?'People':'My team'
+  if(!admin && !data.me.team && view===4) show(0)
+  $('teamTab').hidden=!admin && !data.me.team
   $('scope').hidden=false
   setText('identity',data.me.display)
   setText('account','Account')
-  setText('scopeText',admin?'Administrator · All workplace incidents':'Member · Reported by you or assigned to you')
+  setText('scopeText',admin?'Administrator · All workplace incidents':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
   setText('mode','Private workplace · Synced '+new Date().toLocaleTimeString())
   setText('warning','')
   if(first){
@@ -54,10 +61,24 @@ async function sync(){
 function prepareEditor(ticket){
   const me=workplace.me
   const admin=me.role==='admin'
-  const notesOnly=!admin && ticket && ticket.owner!==accountName(me)
-  fields.owner.replaceChildren()
-  options(fields.owner,[...new Set([...owners,...(ticket?[ticket.owner]:[])])])
-  fields.owner.disabled=!admin && !!ticket
+  const team=ticket?ticket.team||'':me.team
+  const manages=admin||(me.lead && me.team===team)
+  const notesOnly=!manages && ticket && ticket.owner!==accountName(me)
+  fields.team.replaceChildren(new Option('No team',''))
+  options(fields.team,workplace.teams)
+  fields.team.value=team
+  fields.team.disabled=!admin
+  function populate(){
+    const selected=fields.team.value
+    const eligible=workplace.people.filter(p=>p.status==='active' &&
+      (manages?(!selected||p.team===selected):p.id===me.id))
+    fields.owner.replaceChildren(new Option('Unassigned','Unassigned'))
+    options(fields.owner,eligible.map(accountName))
+    if(ticket && team===selected && !Array.from(fields.owner.options).some(o=>o.value===ticket.owner)) fields.owner.add(new Option(ticket.owner,ticket.owner))
+  }
+  fields.team.onchange=populate
+  populate()
+  fields.owner.disabled=!manages && !!ticket
   for(const name of ['summary','service','stage','level']) fields[name].disabled=!!notesOnly
   setText('reporter',ticket?'Reported by '+ticket.reporter+(notesOnly?' · You can add work notes.':''):'')
 }
@@ -86,7 +107,7 @@ function openAccess(mode){
   credentials.elements.password.minLength=login?1:12
   credentials.elements.password.autocomplete=login?'current-password':'new-password'
   setText('accessTitle',login?'Workplace sign in':activate?'Activate account':'Your account')
-  setText('accessInfo',login?'Sign in for shared tickets. Close to explore the public demo.':activate?'Enter your private code and choose a password of at least 12 characters.':accountName(workplace.me)+' · '+workplace.me.role)
+  setText('accessInfo',login?'Use your workplace username and password.':activate?'Enter your private code and choose a password of at least 12 characters.':accountName(workplace.me)+' · '+workplace.me.role)
   setText('passwordLabel',login?'Password':'New password · 12–128 characters')
   setText('submitAccess',login?'Sign in':activate?'Activate and sign in':'Change password')
   setText('switchAccess',login?'Activate account':'Back to sign in')
@@ -96,6 +117,8 @@ function openAccess(mode){
   if(!access.open) access.showModal()
   credentials.querySelector('input:enabled').focus()
 }
+$('enter').onclick=()=>openAccess('login')
+$('join').onclick=()=>openAccess('activate')
 $('account').onclick=()=>openAccess(workplace?'password':'login')
 $('dismiss').onclick=()=>access.close()
 access.onclose=()=>credentials.reset()
@@ -115,13 +138,21 @@ credentials.onsubmit=async e=>{
   finally{$('submitAccess').disabled=false;$('switchAccess').disabled=false}
 }
 $('logout').onclick=async()=>{
-  try{await api('logout');location.replace(location.pathname);location.reload()}
+  try{await api('logout');document.body.hidden=true;location.replace(location.pathname)}
   catch(error){setText('accessError',error.message)}
 }
 $('sync').onclick=sync
 
 function renderTeam(){
-  if(workplace?.me.role!=='admin') return
+  if(!workplace) return
+  if(workplace.me.role!=='admin'){
+    const group=card(workplace.me.team+' team')
+    for(const person of workplace.people){
+      group.append(node('p',accountName(person)+' · '+(person.lead?'Team lead':'Member')))
+    }
+    $('people').replaceChildren(group)
+    return
+  }
   const directory=card('Workplace directory')
   const invite=node('form','','invite')
   for(const [name,text,max] of [['display','Full name',50],['username','Username',32]]){
@@ -143,10 +174,13 @@ function renderTeam(){
     const row=node('div','','person')
     const info=node('div')
     info.append(node('b',accountName(p)),node('small',p.role+' · '+(p.lastSeen?'Last sign-in '+new Date(p.lastSeen).toLocaleString():'No sign-in yet')))
+    if(p.role!=='admin' && p.status!=='removed'){
+      info.append(node('small',(p.team||'No team')+(p.lead?' · Team lead':''),'tag'))
+    }
     row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':p.status==='pending'?'orange':'gray')))
     if(p.role!=='admin' && p.status!=='removed'){
       const controls=node('div','','actions')
-      controls.append(action(p.status==='pending'?'New code':'Reset access',()=>manage('reset',p)),
+      controls.append(action(p.team?'Edit team':'Assign team',()=>editTeam(p)),action(p.status==='pending'?'New code':'Reset access',()=>manage('reset',p)),
         action('Remove',()=>manage('remove',p)))
       row.append(controls)
     }
@@ -158,7 +192,71 @@ function renderTeam(){
     line.append(node('small',new Date(Number(event.at_ms)).toLocaleString()),node('b',event.actor),node('span',event.message))
     audit.append(line)
   }
-  $('people').replaceChildren(stats(['active','pending','removed'].map(s=>[s[0].toUpperCase()+s.slice(1),people.filter(p=>p.status===s).length])),directory,audit)
+  const groups=card('Teams')
+  const create=node('form','','invite')
+  const name=node('input')
+  name.placeholder='New team name'
+  name.setAttribute('aria-label','New team name')
+  name.maxLength=40
+  name.required=true
+  create.append(name,node('button','＋ Create team'))
+  create.onsubmit=e=>{e.preventDefault();manage('createTeam',{team:name.value.trim()})}
+  const grid=node('div','','teamList')
+  for(const team of workplace.teams){
+    const members=people.filter(p=>p.team===team)
+    const lead=members.find(p=>p.lead)
+    const tile=node('div','','teamTile')
+    tile.append(node('b',team),node('small',lead?'Lead · '+lead.display:'No lead assigned'),
+      node('p',members.map(m=>m.display).join(', ')||'No members yet'))
+    grid.append(tile)
+  }
+  groups.append(create,grid)
+  $('people').replaceChildren(stats(['active','pending','removed'].map(s=>[s[0].toUpperCase()+s.slice(1),people.filter(p=>p.status===s).length])),groups,directory,audit)
+}
+function editTeam(person){
+  const box=node('dialog')
+  const choose=node('select')
+  choose.add(new Option('No team',''))
+  options(choose,workplace.teams)
+  choose.value=person.team
+  const label=node('label','Team')
+  label.append(choose)
+  const flag=node('input')
+  flag.type='checkbox'
+  flag.checked=person.lead
+  const role=node('label','','roleChoice')
+  role.append(flag,' Team lead')
+  const hint=node('p')
+  const failure=node('p','','red')
+  const current=()=>workplace.people.find(p=>p.team===choose.value && p.lead && p.id!==person.id)
+  function explain(){
+    flag.disabled=!choose.value || person.status!=='active'
+    if(flag.disabled) flag.checked=false
+    const other=current()
+    const lines=[]
+    if(person.status!=='active') lines.push('Activate this account before assigning a lead.')
+    if(flag.checked) lines.push('Leads can see and reassign all tickets routed to their team.')
+    if(flag.checked && other) lines.push('This replaces '+other.display+' as lead. They remain a member.')
+    if(person.team && person.team!==choose.value) lines.push('Unfinished assignments in '+person.team+' will return to that team’s queue.')
+    if(person.lead && (person.team!==choose.value||!flag.checked)) lines.push(person.team+' will need a new lead.')
+    hint.textContent=lines.join(' ')
+  }
+  choose.onchange=flag.onchange=explain
+  explain()
+  const submit=action('Save assignment',async()=>{
+    submit.disabled=true
+    try{
+      const result=await api('assignTeam',{username:person.username,team:choose.value,lead:flag.checked,replace:current()?.username})
+      box.close()
+      applyState(result)
+    }catch(error){failure.textContent=error.message}
+    finally{submit.disabled=false}
+  })
+  submit.className='primary'
+  box.append(node('h2',accountName(person)),label,role,hint,failure,submit,action('Cancel',()=>box.close()))
+  box.onclose=()=>box.remove()
+  document.body.append(box)
+  box.showModal()
 }
 async function manage(operation,p){
   if(operation==='remove'&&!confirm('Remove '+accountName(p)+'? This ends all sessions and returns unfinished assignments to the queue. History stays visible.')) return
@@ -166,7 +264,7 @@ async function manage(operation,p){
   const controls=$('people').querySelectorAll('button')
   controls.forEach(b=>b.disabled=true)
   try{
-    const data=await api(operation,{username:p.username,display:p.display})
+    const data=await api(operation,{username:p.username,display:p.display,team:p.team})
     applyState(data)
     if(data.invite){
       $('secret').value=data.invite
@@ -186,7 +284,8 @@ $('invitation').onclose=()=>$('secret').value=''
 async function initWorkplace(){
   if(location.protocol==='file:'){
     $('account').hidden=true
-    setText('mode','Offline demo · Run the Node server to use accounts.')
+    $('enter').hidden=$('join').hidden=true
+    setText('notice','Run npm start to sign in locally.')
     return
   }
   const target=location.hash
@@ -196,13 +295,13 @@ async function initWorkplace(){
     const state=await api('state')
     if(revision===start && !dialog.open && !access.open) applyState(state)
   }catch(error){
-    if(error.message!=='Sign in to continue.') setText('warning',error.message)
-    if(target==='#expired') setText('warning','Your session ended. Sign in again.')
+    if(error.message!=='Sign in to continue.') setText('notice',error.message)
+    if(target==='#expired') setText('notice','Your session ended. Sign in again.')
     if(!access.open && ['#activate','#login','#expired'].includes(target)) openAccess(target==='#activate'?'activate':'login')
   }
 }
 initWorkplace()
 setInterval(()=>{
-  if(workplace && !document.hidden && !($('people').querySelector('form input')?.value || $('people').querySelector('input[name=username]')?.value)) sync()
+  if(workplace && !document.hidden && !document.querySelector('dialog[open]') && !Array.from($('people').querySelectorAll('input')).some(el=>el.value)) sync()
 },60000)
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload()})

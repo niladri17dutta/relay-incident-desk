@@ -22,14 +22,23 @@ async function matches(password,stored){
   return crypto.timingSafeEqual(Buffer.from(actual),Buffer.from(sample)) && !!stored
 }
 
+async function membership(q,id){
+  const [r]=await q('SELECT team,leads FROM relay_roster WHERE person=?',id)
+  return {team:r?.team||'',lead:r?.leads===1}
+}
 async function snapshot(q,me){
   const admin=me.role==='admin'
-  const rows=admin?await q('SELECT body FROM relay_cases'):
-    await q('SELECT body FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
-  const tickets=rows.map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
-  const people=admin?(await q('SELECT * FROM relay_people ORDER BY username')).map(profile):[profile(me)]
+  const mine=await membership(q,me.id)
+  const teams=(await q('SELECT name FROM relay_teams ORDER BY name')).map(t=>t.name)
+  const rows=admin||mine.lead?await q('SELECT * FROM relay_cases'):
+    await q('SELECT * FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
+  const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
+    (mine.lead && JSON.parse(r.body).team===mine.team)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
+  const people=(await q('SELECT p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person ORDER BY p.username'))
+    .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && p.status==='active'))
+    .map(p=>({...profile(p),lastSeen:admin?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
   const events=admin?await q('SELECT actor,message,at_ms FROM relay_events ORDER BY at_ms DESC LIMIT 200'):[]
-  return {me:profile(me),people,events,tickets}
+  return {me:{...profile(me),...mine},teams,people,events,tickets}
 }
 
 async function dispatch(q,input,session,ip,bootstrap){
@@ -88,7 +97,45 @@ async function dispatch(q,input,session,ip,bootstrap){
   check(me,'Sign in to continue.',401)
   const admin=me.role==='admin'
   let invite
-  if(action==='password'){
+  if(action==='createTeam'){
+    check(admin)
+    const name=clean(input.team,40).replace(/\s+/g,' ')
+    check(/^[a-z0-9][a-z0-9 &._+-]{1,39}$/i.test(name),'Enter a team name of 2–40 characters.',400)
+    check(!(await q('SELECT name FROM relay_teams WHERE lower(name)=lower(?)',name)).length,'This team already exists.',409)
+    await q('INSERT INTO relay_teams VALUES (?)',name)
+    await log(me,'Created team '+name)
+  } else if(action==='assignTeam'){
+    check(admin)
+    const [person]=await q("SELECT * FROM relay_people WHERE username=? AND role='member' AND status!='removed'",username)
+    check(person,'Member unavailable.',404)
+    const team=clean(input.team,40)
+    check(input.team===team && (!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length),'Select a valid team.',400)
+    const lead=input.lead===true
+    check(!lead||(team && person.status==='active'),'Select an active team member as lead.',400)
+    const before=await membership(q,person.id)
+    if(lead){
+      const [current]=await q('SELECT p.username FROM relay_roster r JOIN relay_people p ON r.person=p.id WHERE r.team=? AND r.leads=1',team)
+      if(current && current.username!==username){
+        check(input.replace===current.username,'Refresh and confirm the existing lead replacement.',409)
+        await q('UPDATE relay_roster SET leads=0 WHERE team=?',team)
+        await log(me,'Returned @'+current.username+' to member in '+team)
+      }
+    }
+    await q('DELETE FROM relay_roster WHERE person=?',person.id)
+    if(team) await q('INSERT INTO relay_roster VALUES (?,?,?)',person.id,team,lead?1:0)
+    if(before.team && before.team!==team){
+      for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',person.id)){
+        const t=JSON.parse(row.body)
+        if(t.closed || t.team!==before.team) continue
+        t.owner='Unassigned'
+        t.stage='Open'
+        t.version++
+        t.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\nOwner moved teams. Returned to '+before.team+'.')
+        await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(t),t.id)
+      }
+    }
+    await log(me,label(person)+' → '+(team||'No team')+(lead?' · Lead':' · Member'))
+  } else if(action==='password'){
     check(password.trim().length>=12,'Use 12–128 characters.',400)
     check(typeof input.current==='string' && input.current.length<=128 && await matches(input.current,me.password_hash),'Current password incorrect.',400)
     await q('UPDATE relay_people SET password_hash=? WHERE id=?',await digest(password),me.id)
@@ -107,6 +154,7 @@ async function dispatch(q,input,session,ip,bootstrap){
     check(person && person.role==='member' && person.status!=='removed','Unavailable account.',400)
     await q('DELETE FROM relay_sessions WHERE person=?',person.id)
     if(action==='remove'){
+      await q('DELETE FROM relay_roster WHERE person=?',person.id)
       await q("UPDATE relay_people SET status='removed',password_hash=NULL,invitation=NULL,expires=NULL WHERE id=?",person.id)
       for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',person.id)){
         const ticket=JSON.parse(row.body)
@@ -128,7 +176,12 @@ async function dispatch(q,input,session,ip,bootstrap){
     const [row]=id?await q('SELECT * FROM relay_cases WHERE id=?',id):[]
     check(!id||row,'Ticket unavailable.',404)
     const old=row?JSON.parse(row.body):null
-    check(!row||admin||row.reporter===me.id||row.assignee===me.id)
+    const mine=await membership(q,me.id)
+    const team=input.team===undefined?(old?old.team||'':mine.team):clean(input.team,40)
+    check(!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Unknown team.',400)
+    if(!admin) check(team===(old?old.team||'':mine.team),'Only administrators can change team routing.')
+    const manages=admin||(mine.lead && team===mine.team)
+    check(!row||manages||row.reporter===me.id||row.assignee===me.id)
     check(!old||old.version===input.version,'Ticket changed. Close the editor and refresh.',409)
     const summary=clean(input.summary,100),note=clean(input.note,1500)
     const {service,level,stage}=input
@@ -136,9 +189,9 @@ async function dispatch(q,input,session,ip,bootstrap){
       ['Critical','High','Medium','Low'].includes(level)&&['Open','In progress','Resolved'].includes(stage),'Invalid ticket fields.',400)
     let owner=clean(input.owner,100)
     let assignee=null
-    if(!admin){
+    if(!manages){
       if(row){
-        check(owner===old.owner,'Only the admin can reassign tickets.')
+        check(owner===old.owner,'Only the admin or team lead can reassign tickets.')
         check(row.assignee===me.id || (stage===old.stage && level===old.level && summary===old.summary && service===old.service),'Only the assigned person can change this ticket. You can add notes.')
         assignee=row.assignee
       } else {
@@ -147,11 +200,13 @@ async function dispatch(q,input,session,ip,bootstrap){
       }
     } else if(owner!=='Unassigned'){
       const candidate=(await q("SELECT * FROM relay_people WHERE status='active'")).find(p=>label(p)===owner)
+      if(team && candidate && owner!==old?.owner) check((await membership(q,candidate.id)).team===team,'Owner must belong to the selected team.')
+      if(team && old && old.team!==team && candidate) check((await membership(q,candidate.id)).team===team,'Select an owner from the new team.')
       check(candidate||old?.owner===owner,'Choose an active owner.',400)
       check(candidate||stage==='Resolved','Reassign this ticket to an active person.',400)
       assignee=candidate?.id||row.assignee
     }
-    const values={summary,service,level,stage,owner}
+    const values={summary,service,level,stage,owner,team}
     const error=validate(values,note,old?.stage)
     check(!error,error,400)
     const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:label(me)}
