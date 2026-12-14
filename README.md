@@ -6,9 +6,9 @@ A full-stack incident service with separate client workspaces, invitation-only m
 
 ## Incident intake
 
-Only active Customer Care members can create incidents directly. Other staff, including company managers and leads, submit **Request incident** with the service, priority and impact. The **Requests** tab shows their own decisions. Company managers can monitor all requests.
+Company management and active Customer Care staff can use **New incident** to create and route cases directly. Other staff use **Request incident**. Managers can also submit a request for independent review under **Requests**.
 
-Customer Care reviews pending requests oldest first. Approval routes one open incident to a receiving team with an optional owner. Its SLA starts on approval. The original requester can follow the linked ticket. Declining requires a reason. Requests and decisions are stored in PostgreSQL and refresh with the workspace.
+Company management and Customer Care share the review queue, regardless of lead availability. Nobody may decide their own request. The first decision is final. Approval routes one open incident to a receiving team with an optional owner. Its SLA starts on approval. The original requester can follow the linked ticket. Declining requires a reason. Requests and decisions are stored in PostgreSQL and refresh with the workspace.
 
 ## Customer cases and notifications
 
@@ -16,7 +16,7 @@ Select **Customer support case** when requesting or opening an incident. Enter t
 
 Use **Log contact** to record a conversation, schedule a follow-up, mark a case as waiting for the customer or confirm resolution. Follow-up due uses the latest interaction date and the viewer's calendar day. No outbound message is sent. Keep passwords and payment details out of notes.
 
-The bell opens an account-specific inbox. New requests alert active Customer Care staff. Decisions alert the requester. Routing and assignment changes alert the receiving lead and new owner, with one combined alert when they are the same person. Status updates go to the reporter, lead and owner. Customer Care also receives resolution and reopening events for customer cases. Alerts store event labels and record identifiers, without contact details. Access is checked again when a record is opened.
+The bell opens an account-specific inbox. New requests alert Customer Care and company management. Decisions alert the requester. Routing and assignment changes alert the receiving lead and new owner, with one combined alert when they are the same person. Status updates go to the reporter, lead and owner. Customer Care also receives resolution and reopening events for customer cases. Alerts store event labels and record identifiers, without contact details. Access is checked again when a record is opened.
 
 The visible app polls every 25 seconds and on return to the tab. The inbox displays up to 100 alerts, unread first. Delivery is in-app only. Earlier events are not backfilled.
 
@@ -39,11 +39,11 @@ Management can rename teams and service categories. The intake role follows the 
 
 Open an unresolved incident in Overview and select **Assign incident** or **Reassign incident**. Choose the destination team and an active owner. Direct routing supersedes any outstanding handoff and preserves the status and deadline. Management cannot edit the work notes or close the case.
 
-If the destination has no active lead, management reviews incoming handoffs in Overview and staffing decisions in Management. If Customer Care has no active lead, management may also review other users’ incident requests in Requests. Direct intake remains with Customer Care. The server checks for an active lead again at decision time.
+If the destination has no active lead, management reviews incoming handoffs in Overview and staffing decisions in Management. These vacancy checks apply to staffing and handoffs only. Management can always review other users’ incident requests.
 
 ## Complaint lifecycle
 
-Customer Care routes complaints. Leads assign team work. Assignees record responses and can flag Pending with a reason or mark Resolved with a resolution. The owner or responsible lead may request a handoff. The receiving lead accepts and assigns or declines with a reason. The same incident retains the conversation, decisions and status changes. Refresh the queue for new work. Concurrent edits require the latest case version.
+Customer Care and management route complaints. Leads assign team work. Assignees record responses and can flag Pending with a reason or mark Resolved with a resolution. The owner or responsible lead may request a handoff. The receiving lead accepts and assigns or declines with a reason. The same incident retains the conversation, decisions and status changes. Refresh the queue for new work. Concurrent edits require the latest case version.
 
 Runbooks searches resolved cases visible to the user and company guides. The responsible lead can publish a reusable guide after removing identifying information. Reopening withdraws the guide. Review the text manually before publishing. Staff counts reflect recorded activity in visible cases, not time worked or an automatic recommendation for promotion.
 

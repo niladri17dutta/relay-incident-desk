@@ -39,7 +39,7 @@ function applyState(data){
   displayAlerts(data.alerts||[])
   const pending=data.requests.filter(r=>r.status==='Pending').length
   setText('requestsTab','Requests'+(pending?' ('+pending+')':''))
-  setText('add',data.me.care?'＋ New incident':'＋ Request incident')
+  setText('add',(data.me.care||data.me.role==='company')?'＋ New incident':'＋ Request incident')
   const admin=data.me.role==='company'
   tickets=data.tickets
   owners.splice(0,owners.length,'Unassigned',...data.people.filter(p=>p.status==='active').map(accountName))
@@ -58,7 +58,7 @@ function applyState(data){
   $('scope').hidden=false
   setText('identity',data.client.name+' · '+data.me.display)
   setText('account','Edit Profile')
-  setText('scopeText',admin?data.client.name+' management · Assign or reassign open incidents in Overview':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
+  setText('scopeText',admin?data.client.name+' management · Create and assign incidents here or review submissions in Requests':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
   setText('mode','Private workplace · Synced '+new Date().toLocaleTimeString())
   setText('warning','')
   if(first){
@@ -80,14 +80,14 @@ async function sync(){
 function prepareEditor(ticket){
   const me=workplace.me
   const admin=me.role==='company'
-  const team=ticket?ticket.team||'':me.team
-  const intake=!ticket && me.care
+  const team=ticket?ticket.team||'':me.team||workplace.careTeam
+  const intake=!ticket && (me.care||admin)
   $('customerIntake').replaceChildren()
   if(intake) customerFields($('customerIntake'))
   if(ticket?.customer) $('customerIntake').append(customerInfo(ticket.customer),contactHistory(ticket))
   const manages=intake||(me.lead && me.team===team)
-  const readonly=admin || (ticket && !manages && ticket.owner!==accountName(me) && ticket.reporter!==accountName(me))
-  const notesOnly=admin || !manages && ticket && ticket.owner!==accountName(me)
+  const readonly=(admin && !!ticket) || (ticket && !manages && ticket.owner!==accountName(me) && ticket.reporter!==accountName(me))
+  const notesOnly=(admin && !!ticket) || !manages && ticket && ticket.owner!==accountName(me)
   fields.team.replaceChildren()
   if(!intake) fields.team.add(new Option('No team',''))
   options(fields.team,workplace.teams)
@@ -215,7 +215,7 @@ function requestEditor(request=null,decline=false){
   const title=request?(decline?'Decline request':'Approve and route'):'Request an incident'
   const failure=node('p','','red')
   failure.setAttribute('role','alert')
-  const submit=node('button',request?(decline?'Decline request':'Approve & create incident'):'Send to '+workplace.careTeam,'primary')
+  const submit=node('button',request?(decline?'Decline request':'Approve & create incident'):'Submit for review','primary')
   const close=action('Cancel',()=>box.close())
   editor.append(node('h2',title))
   function field(type,name,text,values){
@@ -229,7 +229,7 @@ function requestEditor(request=null,decline=false){
     return control
   }
   if(!request){
-    editor.append(node('p',workplace.careTeam+' will review your request before an incident enters the queue.'))
+    editor.append(node('p','A reviewer must approve your request before an incident enters the queue.'))
     customerFields(editor)
     field('input','summary','Summary').maxLength=100
     field('select','service','Service',services)
@@ -279,9 +279,10 @@ function renderRequests(){
   const {me,requests}=workplace
   const inbox=$('requests')
   const description=me.care?'Review incoming requests. Approve to open an incident, or decline with a reason.':
-    workplace.careFallback?'No active intake lead. Management can approve or decline requests submitted by other people.':me.role==='company'?'All workplace requests. '+workplace.careTeam+' reviews and routes each submission.':
+    me.role==='company'?'You and '+workplace.careTeam+' can approve and route requests or decline with a reason. The first decision is final.':
     'Track your submissions to '+workplace.careTeam+'. Approved requests include the incident number.'
   inbox.replaceChildren(node('p',description,'requestIntro'))
+  if(me.role==='company') inbox.append(action('Submit for independent review',()=>requestEditor()))
   const pending=requests.filter(r=>r.status==='Pending').reverse()
   const decided=requests.filter(r=>r.status!=='Pending').sort((a,b)=>b.reviewed-a.reviewed)
   for(const [title,list] of [['Awaiting review',pending],['Decision history',decided]]){
@@ -292,8 +293,8 @@ function renderRequests(){
       item.id='request-'+r.id
       if(r.customer) item.append(customerInfo(r.customer))
       item.prepend(node('span',r.status,'badge '+({Pending:'orange',Approved:'green',Declined:'red'})[r.status]))
-      if(r.status==='Pending' && (me.care||workplace.careFallback)){
-        if(r.requester===accountName(me)) item.append(node('p','Another '+workplace.careTeam+' member must review this request.'))
+      if(r.status==='Pending' && (me.care||me.role==='company')){
+        if(r.requester===accountName(me)) item.append(node('p','Another reviewer must handle this request.'))
         else item.append(action('Review & approve',()=>requestEditor(r)),action('Decline',()=>requestEditor(r,true)))
       }else if(r.reviewed){
         item.append(node('p',r.reviewer+' · '+new Date(r.reviewed).toLocaleString()))

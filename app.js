@@ -106,7 +106,7 @@ form.onsubmit=async event=>{
   data.team=fields.team.value
   return submitTicket({...data,note,id:editing?.id,version:editing?.version})
 }
-$('add').onclick=()=>workplace.me.care?openTicket(null):requestEditor()
+$('add').onclick=()=>(workplace.me.care||workplace.me.role==='company')?openTicket(null):requestEditor()
 $('close').onclick=()=>dialog.close()
 $('clear').onclick=()=>clearFilters()
 for(const id of ['status','priority','sort','search','teamFilter']) $(id).oninput=render

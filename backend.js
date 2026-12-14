@@ -371,7 +371,7 @@ async function snapshot(q,me){
     .map(r=>JSON.parse(r.body)).sort((a,b)=>b.created-a.created)
   const vacant=admin?teams.filter(team=>!people.some(p=>p.team===team&&p.lead&&p.status==='active')):[]
   const careFallback=vacant.some(team=>team.toLowerCase()===q.settings.care.toLowerCase())
-  const routing=isCare(mine)||careFallback?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND p.role='member'"):[]
+  const routing=isCare(mine)||admin?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND p.role='member'"):[]
   const proposals=(admin||mine.lead)?(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body)).filter(d=>admin||d.team===mine.team||d.author===me.id).sort((a,b)=>b.created-a.created):[]
   const incoming=admin||mine.lead?rows.map(r=>JSON.parse(r.body)).filter(t=>t.handoff&&(admin?vacant.includes(t.handoff.to):t.handoff.to===mine.team)).map(t=>({id:t.id,team:t.team,summary:t.summary,version:t.version,handoff:t.handoff})):[]
   const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body))
@@ -605,20 +605,20 @@ async function dispatch(root,input,session,ip,bootstrap){
       summary,details,service,level,customer:customerFrom(input),status:'Pending',team:mine.team}
     await q('INSERT INTO relay_requests VALUES (?,?,?)',request.id,me.id,JSON.stringify(request))
     const reviewers=await careIds()
-    if(!await leadId(q.settings.care)) reviewers.push(await managerId())
+    reviewers.push(await managerId())
     await notify(reviewers.filter(id=>id!==me.id),request.id,'New incident request awaiting review')
     await log(me,'Requested incident '+request.id)
   } else if(['ticket','approve','decline'].includes(action)){
     const mine=await membership(q,me.id)
     let request,requester
     if(action!=='ticket'){
-      check(isCare(mine)||(admin && !await leadId(q.settings.care)),'Customer Care handles review while its lead is active.')
+      check(isCare(mine)||admin,'Only Customer Care and company management can review requests.')
       const [record]=await q('SELECT * FROM relay_requests WHERE id=?',clean(input.requestId,60))
       check(record,'Request unavailable.',404)
       request=JSON.parse(record.body)
       requester=record.requester
       check(request.status==='Pending','This request has already been reviewed. Refresh the queue.',409)
-      check(requester!==me.id,'Another Customer Care member must review your request.')
+      check(requester!==me.id,'Another reviewer must handle your request.')
       request.reviewer=label(me)
       request.reviewed=now
       request.reason=clean(input.reason,600)
@@ -638,12 +638,12 @@ async function dispatch(root,input,session,ip,bootstrap){
     const [row]=id?await q('SELECT * FROM relay_cases WHERE id=?',id):[]
     check(!id||row,'Ticket unavailable.',404)
     const old=row?JSON.parse(row.body):null
-    check(row||request||isCare(mine),'Only Customer Care can create incidents. Submit a request instead.')
+    check(row||admin||isCare(mine),'Only Customer Care and company management can create incidents. Submit a request instead.')
     const team=input.team===undefined?(old?old.team||'':mine.team):clean(input.team,40)
     check(!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Unknown team.',400)
     if(row) check(team===(old.team||''),'Request a handoff to change teams.')
-    check(!admin||request,'Use direct assignment to change ownership.')
-    const manages=(!row && (isCare(mine)||!!request))||(mine.lead && team===mine.team)
+    check(!admin||!row,'Use direct assignment to change ownership.')
+    const manages=(!row && (isCare(mine)||admin))||(mine.lead && team===mine.team)
     check(!row||manages||row.reporter===me.id||row.assignee===me.id)
     check(!old||old.version===input.version,'Ticket changed. Close the editor and refresh.',409)
     const summary=clean(input.summary,100),note=clean(input.note,1500)

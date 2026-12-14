@@ -106,7 +106,7 @@ test('member work, stale writes, handoff, guides and client isolation',async()=>
   const outside=await call('state',{},other)
   assert.equal(outside.tickets.length+outside.guides.length,0)
 })
-test('direct intake is limited to Customer Care even for administrators and leads',async()=>{
+test('ordinary staff, non-intake leads and platform admins cannot create incidents',async()=>{
   for(const user of [alice,bob,admin]) await call('ticket',{...ticket,team:'Customer Care'},user,403)
   await call('ticket',{...ticket,team:'Payments'},bob,403)
   await call('request',{...ticket,details:'Impact'},care,403)
@@ -361,6 +361,32 @@ test('management assigns and reassigns without work edits or cross-company acces
   const resolved=updated.tickets.find(t=>t.closed)
   await call('assignIncident',{...assign,id:resolved.id,version:resolved.version},manager,409)
 })
+test('company creates and reviews incidents alongside an active intake lead',async()=>{
+  const state=await call('state',{},manager)
+  assert.equal(state.careFallback,false)
+  assert.ok(state.routing.some(p=>p.username==='operator'))
+  const body={...ticket,summary:'Company intake',service:'Billing',team:'Operations',owner:'operator (@operator)',customerName:'Example',customerEmail:'example@example.org',channel:'Chat'}
+  const direct=(await call('ticket',body,manager)).tickets.find(t=>t.summary===body.summary)
+  assert.equal(direct.reporter,'Updated (@director)')
+  assert.equal(direct.customer.email,body.customerEmail)
+  await call('ticket',{...direct,note:'Change'},manager,403)
+  await call('ticket',{...body,owner:'Care (@care)'},manager,403)
+  const submitter=(await call('login',{username:'operator',password})).cookie
+  const submit=async summary=>(await call('request',{...body,summary,details:'Customer concern'},submitter)).requests.find(r=>r.summary===summary).id
+  const requestId=await submit('Company approval')
+  for(const user of [manager,care]) assert.ok((await call('inbox',{},user)).alerts.some(a=>a.target===requestId))
+  const approve={requestId,team:body.team,owner:body.owner}
+  await call('approve',approve,other,404)
+  const result=await call('approve',approve,manager)
+  assert.equal(result.tickets.find(t=>t.requestId===requestId).reporter,body.owner)
+  await call('approve',approve,care,409)
+  const reject={requestId:await submit('Company rejection')}
+  await call('decline',reject,manager,400)
+  const declined=await call('decline',{...reject,reason:'Duplicate'},manager)
+  assert.equal(declined.requests.find(r=>r.id===reject.requestId).status,'Declined')
+  assert.ok(!declined.tickets.some(t=>t.requestId===reject.requestId))
+  await call('approve',{...approve,...reject},care,409)
+})
 test('vacant lead coverage handles old and new handoffs and staffing until a lead returns',async()=>{
   const state=async user=>call('state',{},user)
   const person=(await state(care)).me
@@ -378,7 +404,7 @@ test('vacant lead coverage handles old and new handoffs and staffing until a lea
   await call('staffDecision',{id,approve:true},manager,403)
   const req=(await call('request',{...ticket,service:'Billing',details:'Review'},source)).requests.find(r=>r.status==='Pending')
   const route={requestId:req.id,team:person.team,owner:'Care (@care)'}
-  await call('approve',route,manager,403)
+  await call('approve',route,source,403)
   const vacancy=await call('demoteDirect',target,manager)
   assert.ok(vacancy.careFallback && vacancy.incoming.some(t=>t.id===item.id))
   await call('decideHandoff',decision,manager)
