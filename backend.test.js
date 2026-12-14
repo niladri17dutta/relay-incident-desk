@@ -228,6 +228,53 @@ test('logout invalidates the server session',async()=>{
   await call('logout',{},bob)
   await call('state',{},bob,401)
 })
+test('direct member invitation, profile updates and deactivation',async()=>{
+  const newPerson={username:'agent2',display:'Second',team:'Backend'}
+  await call('addDirect',newPerson,lead,403)
+  const session=await activate(await call('addDirect',newPerson,manager))
+  const item=(await call('ticket',{...ticket,team:'Backend',owner:'Second (@agent2)'},care)).tickets.find(t=>t.owner==='Second (@agent2)')
+  const details={display:'New Name',username:'newagent',current:password,role:'admin'}
+  await call('profile',{...details,current:random()},session,400)
+  await call('profile',{...details,username:'DEV'},session,409)
+  const profile=await call('profile',details,session)
+  assert.equal(profile.me.role,'member')
+  assert.equal(profile.tickets[0].owner,'New Name (@newagent)')
+  const login=(await call('login',{username:'newagent',password})).cookie
+  const replacement=random()
+  await call('profile',{...details,password:replacement},session)
+  await call('state',{},login,401)
+  await call('login',{username:'newagent',password:replacement})
+  const target={personId:profile.me.id,username:'newagent'}
+  await call('removeDirect',target,lead,403)
+  const result=await call('removeDirect',target,manager)
+  assert.equal(result.tickets.find(t=>t.id===item.id).owner,'Unassigned')
+  await call('state',{},session,401)
+})
+test('company renames built-in teams and categories, retains routing and guides',async()=>{
+  const team={original:'Customer Care',name:'Help Desk'}
+  await call('renameTeam',team,care,403)
+  await call('renameTeam',{...team,name:'backend'},manager,409)
+  await call('renameTeam',team,manager)
+  const state=await call('state',{},care)
+  assert.equal(state.me.care,true)
+  assert.equal(state.me.team,'Help Desk')
+  const renamed=await call('renameService',{original:'Payments',name:'Billing'},manager)
+  assert.ok(renamed.services.includes('Billing')&&!renamed.services.includes('Payments'))
+  assert.ok(renamed.guides.some(g=>g.service==='Billing'))
+  assert.ok(!renamed.tickets.some(t=>t.service==='Payments'))
+  assert.ok((await call('state',{},other)).teams.includes('Customer Care'))
+  await call('ticket',{...ticket,team:'Help Desk',owner:'Care (@care)',service:'Billing'},care)
+})
+test('management can remove and replace a lead and change its own profile',async()=>{
+  const target=(await call('state',{},lead)).me
+  await call('removeDirect',{username:target.username,personId:target.id},manager)
+  await call('state',{},lead,401)
+  assert.ok((await call('newLead',{username:'newdev',display:'Replacement',team:'Backend'},manager)).invite)
+  for(const [session,username] of [[manager,'director'],[admin,'platformowner']]){
+    const state=await call('profile',{current:password,display:'Updated',username},session)
+    assert.equal(state.me.username,username)
+  }
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)

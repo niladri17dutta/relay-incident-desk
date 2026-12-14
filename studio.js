@@ -59,7 +59,7 @@ function overview(){
 }
 function corpus(){
   const guides=(workplace?.guides||[]).filter(g=>g.id!==editing?.id)
-  const samples=workplace?.client?.code==='ABC'?library:[]
+  const samples=workplace?.client?.code==='ABC'?library.map(d=>({...d,service:workplace.serviceDefaults[['Payments','Identity','Network','Data platform','Workplace'].indexOf(d.service)]||d.service})):[]
   return [...guides,...samples].concat(tickets.filter(t=>t.closed && t.id!==editing?.id && !guides.some(g=>g.id===t.id)).map(t=>({
     title:t.summary,keywords:'',service:t.service,id:t.id,
     steps:t.resolution || t.history[0].split('\n').slice(1).join(' ')

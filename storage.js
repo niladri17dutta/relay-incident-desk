@@ -2,12 +2,10 @@
 const schema=[
   'CREATE TABLE IF NOT EXISTS relay_people (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL, password_hash TEXT, invitation TEXT, expires BIGINT, last_seen BIGINT)',
   'CREATE TABLE IF NOT EXISTS relay_teams (name TEXT PRIMARY KEY)',
-  "INSERT INTO relay_teams VALUES ('Backend'),('Frontend'),('Payments') ON CONFLICT DO NOTHING",
   'CREATE TABLE IF NOT EXISTS relay_roster (person TEXT PRIMARY KEY REFERENCES relay_people(id), team TEXT NOT NULL REFERENCES relay_teams(name), leads INTEGER NOT NULL)',
   'CREATE UNIQUE INDEX IF NOT EXISTS relay_one_lead ON relay_roster(team) WHERE leads=1',
   'CREATE TABLE IF NOT EXISTS relay_sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES relay_people(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_cases (id TEXT PRIMARY KEY, reporter TEXT REFERENCES relay_people(id), assignee TEXT REFERENCES relay_people(id), body TEXT NOT NULL)',
-  "INSERT INTO relay_teams SELECT 'Customer Care' WHERE NOT EXISTS (SELECT 1 FROM relay_teams WHERE lower(name)='customer care')",
   'CREATE TABLE IF NOT EXISTS relay_requests (id TEXT PRIMARY KEY, requester TEXT NOT NULL REFERENCES relay_people(id), body TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS relay_alerts (id TEXT PRIMARY KEY, recipient TEXT NOT NULL REFERENCES relay_people(id), created BIGINT NOT NULL, target TEXT NOT NULL, message TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)',
   'CREATE INDEX IF NOT EXISTS relay_inbox ON relay_alerts(recipient,seen,created)',
@@ -20,6 +18,9 @@ const schema=[
 ]
 
 const registry=[
+  'CREATE TABLE IF NOT EXISTS platform_settings (code TEXT PRIMARY KEY, body TEXT NOT NULL)',
+  "INSERT INTO relay_teams SELECT 'Backend' WHERE NOT EXISTS (SELECT 1 FROM relay_teams) ON CONFLICT DO NOTHING",
+  ...['Frontend','Payments','Customer Care'].map(name=>"INSERT INTO relay_teams SELECT '"+name+"' WHERE NOT EXISTS (SELECT 1 FROM platform_settings WHERE code='ABC') AND NOT EXISTS (SELECT 1 FROM relay_teams WHERE lower(name)=lower('"+name+"')) ON CONFLICT DO NOTHING"),
   'CREATE TABLE IF NOT EXISTS platform_clients (code TEXT PRIMARY KEY, name TEXT NOT NULL, space TEXT UNIQUE NOT NULL)',
   "INSERT INTO platform_clients VALUES ('ABC','ABC','base') ON CONFLICT DO NOTHING",
   'CREATE TABLE IF NOT EXISTS platform_audit (id TEXT PRIMARY KEY, at_ms BIGINT NOT NULL, message TEXT NOT NULL)'
@@ -34,10 +35,8 @@ function scoped(root,client){
   return query
 }
 async function provision(q){
-  for(const sql of schema){
-    if(sql.includes("('Backend'),('Frontend')")) continue
-    await q(sql)
-  }
+  for(const sql of schema) await q(sql)
+  await q("INSERT INTO relay_teams VALUES ('Customer Care')")
 }
 // Short, serialized workspace transactions keep removals and ticket changes atomic.
 function localStore(filename=':memory:'){

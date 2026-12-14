@@ -27,6 +27,14 @@ The visible app polls every 25 seconds and on return to the tab. The inbox displ
 3. Under My team, leads can propose a hire, promotion, successor or removal for management review. Management can also propose a hire or transfer for the receiving lead to review. The approving user receives the activation code for hires. Nobody approves their own proposal. A transfer or removal releases open work to the original team. A successor takes over leadership and the former lead stays on the team.
 4. Reset access signs the target out and issues a single-use code valid for 24 hours. The platform administrator resets company access, management resets leads and leads reset their own members. Users choose their own passwords.
 
+## Profile and directory
+
+Every signed-in user can open **Edit Profile**, confirm the current password and update their name, username or password. Leaving the new password blank keeps it unchanged. Saving ends other sessions. Previous usernames stay reserved for their owners.
+
+Company management can invite members directly, appoint a lead to a vacant team or remove a member or lead immediately. Direct changes bypass proposal review. Removing an account revokes sessions and pending activation codes, retaining case history and returning open work to the queue. The proposal option remains available for reviewed hires. Transfers still require receiving lead approval.
+
+Management can rename teams and service categories. The intake role follows the renamed Customer Care team. Historical notes retain their original wording.
+
 ## Complaint lifecycle
 
 Customer Care routes complaints. Leads assign team work. Assignees record responses and can flag Pending with a reason or mark Resolved with a resolution. The owner or responsible lead may request a handoff. The receiving lead accepts and assigns or declines with a reason. The same incident retains the conversation, decisions and status changes. Refresh the queue for new work. Concurrent edits require the latest case version.
