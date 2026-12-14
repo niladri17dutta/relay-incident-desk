@@ -606,7 +606,7 @@ function renderTeam(){
     root.append(config)
   }
   if(manager||me.lead){
-    const approval=card('Staff approvals',node('p',manager?'Use Propose member for a reviewed invitation. Transfers require the receiving lead’s approval. Review hires and promotions proposed by leads here.':'Propose new hires and promotions for management review. Approve or decline incoming team members here.'))
+    const approval=card('Staff approvals',node('p',manager?'Use Propose member for a reviewed invitation. Direct transfers and promotions take effect immediately. Only requested transfers need lead approval. Review hires and promotions proposed by leads here.':'Propose new hires and promotions for management review. Approve or decline incoming team members here.'))
     const choices=active.filter(p=>p.lead).map(p=>p.team)
     if(!manager||choices.length) approval.append(action('Propose member',()=>operation('Member onboarding',manager?'The receiving lead must approve before an account is created.':'Company management must approve before an account is created.','hire',{},[...personInputs,...(manager?[['team','Team','select',choices]]:[])],'Submit proposal')))
     for(const d of waiting){
@@ -643,8 +643,18 @@ function renderTeam(){
       ops.append(action('Reset access',()=>operation('Reset access',who+' will be signed out and must set a new password with a one-time code.','reset',{username:p.username},[],'Issue reset code')))
     }
     if(!p.lead && p.status==='active'){
+      if(manager){
+        const target={username:p.username,personId:p.id,from:p.team}
+        const current=group.find(m=>m.lead && m.team===p.team)
+        const destinations=teams.filter(t=>t!==p.team)
+        if(p.team){
+          const description=current?accountName(current)+' will stay in '+p.team+' as a member and lose lead permissions. Their pending proposals will be superseded.':'This will fill the vacant lead position in '+p.team+'.'
+          ops.append(action(current?'Replace team lead':'Promote to team lead',()=>operation('Make '+who+' lead of '+p.team+'?',description+' Any pending proposals about '+p.display+' will also be superseded. No approval is required.','leadDirect',{...target,previous:current?.id||null},[],current?'Replace lead now':'Promote now')))
+        }
+        if(destinations.length) ops.append(action('Transfer directly',()=>operation('Transfer '+who,'Move immediately without approval. Open work returns to the original queue. Pending proposals about this member will be superseded.','transferDirect',target,[['team','Destination team','select',destinations]],'Transfer now')))
+      }
       const available=active.filter(m=>m.lead&&m.team!==p.team).map(m=>m.team)
-      if(manager && available.length) ops.append(action('Transfer',()=>operation('Transfer '+p.display,'The destination lead must accept. Unfinished assignments return to the original team.','transfer',{username:p.username},[['team','New team','select',available],['title','Job title','input',null,p.title||'Member'],['reason','Reason','textarea']],'Request transfer')))
+      if(manager && available.length) ops.append(action('Request transfer',()=>operation('Transfer '+p.display,'The destination lead must accept. Unfinished assignments return to the original team.','transfer',{username:p.username},[['team','New team','select',available],['title','Job title','input',null,p.title||'Member'],['reason','Reason','textarea']],'Request transfer')))
       if(me.lead && me.team===p.team){
         ops.append(action('Recommend promotion',()=>operation('Promote '+p.display,'Propose a job title for management approval.','promotion',{username:p.username},[['title','New job title'],['reason','Evidence and reason','textarea']])),
           action('Nominate successor',()=>operation('Nominate '+p.display,'If management approves, this member will replace you as team lead.','promotion',{username:p.username,lead:true},[['title','New job title'],['reason','Reason','textarea']])),

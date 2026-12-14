@@ -31,7 +31,7 @@ The visible app polls every 25 seconds and on return to the tab. The inbox displ
 
 Every signed-in user can open **Edit Profile**, confirm the current password and update their name, username or password. Leaving the new password blank keeps it unchanged. Saving ends other sessions. Previous usernames stay reserved for their owners.
 
-Company management can invite members directly, appoint a lead to a vacant team or remove a member or lead immediately. Direct changes bypass proposal review. Removing an account revokes sessions and pending activation codes, retaining case history and returning open work to the queue. The proposal option remains available for reviewed hires. Transfers still require receiving lead approval.
+Company management can invite members directly, appoint a lead to a vacant team or remove a member or lead immediately. Direct changes bypass proposal review. Removing an account revokes sessions and pending activation codes, retaining case history and returning open work to the queue. The proposal option remains available for reviewed hires. In the company directory, select an active member and use **Transfer directly** for an immediate move or **Request transfer** for a reviewed move. **Promote to team lead** fills a vacancy. **Replace team lead** appoints the selected member and keeps the previous lead as a member. A lead must be replaced before moving to a different team. Direct actions notify affected staff, supersede conflicting proposals and appear in company activity.
 
 Management can rename teams and service categories. The intake role follows the renamed Customer Care team. Historical notes retain their original wording.
 

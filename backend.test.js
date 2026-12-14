@@ -275,6 +275,40 @@ test('management can remove and replace a lead and change its own profile',async
     assert.equal(state.me.username,username)
   }
 })
+test('direct transfers, promotions and replacements are company-only and atomic',async()=>{
+  await call('createTeam',{team:'Quality'},manager)
+  const join=async username=>activate(await call('addDirect',{username,display:username,team:'Backend'},manager))
+  const first=await join('first'), second=await join('second')
+  const target=async cookie=>{
+    const {me}=await call('state',{},cookie)
+    return {personId:me.id,username:me.username,from:me.team}
+  }
+  const move={...await target(first),team:'Quality'}
+  const before=await call('ticket',{...ticket,service:'Billing',team:'Backend',owner:'first (@first)'},care)
+  const id=before.tickets.find(t=>t.owner==='first (@first)').id
+  for(const actor of [admin,first,care]) await call('transferDirect',move,actor,403)
+  await call('transferDirect',move,other,409)
+  const moved=await call('transferDirect',move,manager)
+  assert.equal(moved.tickets.find(t=>t.id===id).owner,'Unassigned')
+  assert.equal(moved.people.find(p=>p.id===move.personId).team,'Quality')
+  await call('transferDirect',move,manager,409)
+  const promotion={...await target(first),previous:null}
+  await call('leadDirect',promotion,first,403)
+  await call('leadDirect',promotion,manager)
+  assert.equal((await call('state',{},first)).me.lead,true)
+  await call('transferDirect',{...promotion,team:'Backend'},manager,409)
+  await call('transferDirect',{...await target(second),team:'Quality'},manager)
+  const replacement={...await target(second),previous:null}
+  await call('leadDirect',replacement,first,403)
+  await call('leadDirect',replacement,manager,409)
+  await call('promotion',{username:'second',title:'Senior',reason:'Review'},first)
+  const final=await call('leadDirect',{...replacement,previous:promotion.personId},manager)
+  assert.equal(final.people.filter(p=>p.team==='Quality'&&p.lead).length,1)
+  assert.ok(final.proposals.some(d=>d.username==='second'&&d.status==='Superseded'))
+  assert.equal((await call('state',{},first)).me.lead,false)
+  assert.equal((await call('state',{},second)).me.lead,true)
+  assert.ok(final.events.some(e=>e.message.includes('replacing first')))
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)
