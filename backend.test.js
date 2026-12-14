@@ -452,6 +452,62 @@ test('vacant lead coverage handles old and new handoffs and staffing until a lea
   await call('demoteDirect',target,manager)
   assert.ok((await call('staffDecision',{id,approve:true},manager)).invite)
 })
+test('customer corrections and recycle bin protect linked records and isolate companies',async()=>{
+  const submitter=(await call('login',{username:'operator',password})).cookie
+  const details={customerName:'First',customerEmail:'shared@example.org',company:'Example',channel:'Phone'}
+  const payload={...ticket,...details,service:'Billing',team:'Operations',owner:'operator (@operator)'}
+  const sibling=(await call('ticket',{...payload,summary:'Other contact'},manager)).tickets.find(t=>t.summary==='Other contact')
+  const request=(await call('request',{...payload,summary:'Restore me',details:'Review'},submitter)).requests.find(r=>r.summary==='Restore me')
+  const correction={...details,id:request.id,version:0,customerName:'Corrected'}
+  await call('editCustomer',correction,care,403)
+  await call('editCustomer',correction,manager)
+  const route={requestId:request.id,team:payload.team,owner:payload.owner}
+  await call('approve',route,care,409)
+  const approved=(await call('approve',{...route,customerVersion:1},care)).tickets.find(t=>t.requestId===request.id)
+  assert.equal(approved.customer.name,'Corrected')
+  const edit={...correction,id:approved.id,version:approved.version,customerEmail:'updated@example.org',channel:'Chat',company:''}
+  await call('editCustomer',edit,other,404)
+  await call('editCustomer',{...edit,customerEmail:'bad'},manager,400)
+  const state=await call('editCustomer',edit,manager)
+  const item=state.tickets.find(t=>t.id===approved.id)
+  assert.equal(item.customer.channel,'Chat')
+  assert.equal(state.requests.find(r=>r.id===request.id).customer.email,edit.customerEmail)
+  assert.equal(state.tickets.find(t=>t.id===sibling.id).customer.email,details.customerEmail)
+  await call('editCustomer',edit,manager,409)
+  const key={id:item.id,version:item.version}
+  for(const user of [admin,care,submitter]) await call('deleteIncident',key,user,403)
+  await call('deleteIncident',key,other,404)
+  const deleted=await call('deleteIncident',key,manager)
+  const bin=deleted.bin.find(t=>t.id===item.id)
+  assert.ok(bin.deleted.at)
+  for(const user of [manager,submitter,care,other]){
+    const snapshot=await call('state',{},user)
+    assert.ok(!snapshot.tickets.some(t=>t.id===item.id))
+    assert.ok(!snapshot.requests.some(r=>r.id===request.id))
+    if(user!==manager) assert.equal(snapshot.bin.length,0)
+  }
+  await call('ticket',{...item,note:'Stale'},submitter,404)
+  await call('assignIncident',{...key,username:'operator',team:'Operations'},manager,404)
+  await call('editCustomer',edit,manager,404)
+  await call('restoreIncident',bin,care,403)
+  await call('restoreIncident',key,manager,409)
+  const restored=await call('restoreIncident',bin,manager)
+  const current=restored.tickets.find(t=>t.id===item.id)
+  assert.equal(current.created,item.created)
+  assert.equal(current.owner,item.owner)
+  assert.equal(current.history.length,item.history.length+2)
+  assert.equal(restored.requests.find(r=>r.id===request.id).customer.email,edit.customerEmail)
+  await call('restoreIncident',bin,manager,409)
+})
+test('recycle bin hides and restores a published guide and resolution',async()=>{
+  const before=await call('state',{},manager)
+  const item=before.tickets.find(t=>before.guides.some(g=>g.id===t.id))
+  const deleted=await call('deleteIncident',item,manager)
+  assert.ok(!(await call('state',{},care)).guides.some(g=>g.id===item.id))
+  const restored=await call('restoreIncident',deleted.bin.find(t=>t.id===item.id),manager)
+  assert.ok(restored.guides.some(g=>g.id===item.id))
+  assert.equal(restored.tickets.find(t=>t.id===item.id).resolution,item.resolution)
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)

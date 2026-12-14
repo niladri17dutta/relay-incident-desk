@@ -262,7 +262,7 @@ function requestEditor(request=null,decline=false){
     submit.disabled=close.disabled=true
     try{
       const operation=request?(decline?'decline':'approve'):'request'
-      const state=await api(operation,{...Object.fromEntries(new FormData(editor)),requestId:request?.id})
+      const state=await api(operation,{...Object.fromEntries(new FormData(editor)),requestId:request?.id,customerVersion:request?.customerVersion||0})
       box.close()
       applyState(state)
       show(5)
@@ -463,6 +463,33 @@ function logContact(ticket){
   document.body.append(modal)
   modal.showModal()
 }
+function editCustomer(t){
+  const c=t.customer||{}
+  const linked=t.status?'request':'incident and its linked request'
+  operation((t.customer?'Edit':'Add')+' customer · '+t.id,
+    'Updates this '+linked+' only. Other cases sharing the same email stay unchanged. Save any incident edits first.',
+    'editCustomer',{id:t.id,version:t.status?t.customerVersion||0:t.version},[
+      ['customerName','Customer name','input',null,c.name],
+      ['customerEmail','Email','input',null,c.email],
+      ['company','Company (optional)','input',null,c.company],
+      ['channel','Reported via','select',contactChannels,c.channel]
+    ],'Save customer')
+}
+function renderBin(){
+  const box=$('recycleBin')
+  box.hidden=workplace.me.role!=='company'
+  if(box.hidden) return
+  const items=workplace.bin||[]
+  setText('binTitle','Recycle bin · '+items.length)
+  const list=$('binList')
+  list.replaceChildren(node('p',items.length?'Restoring keeps the original incident ID, history and creation time.':'No deleted incidents.'))
+  for(const t of items){
+    const row=node('article','','caseRow')
+    row.append(node('b',t.id+' · '+t.summary),node('small',[t.team,t.stage,'Deleted by '+t.deleted.by,new Date(t.deleted.at).toLocaleString()].filter(Boolean).join(' · ')),
+      action('Restore incident',()=>operation('Restore '+t.id+'?',t.summary+' · Returns to the original queue. If the previous owner is unavailable, open work becomes unassigned.','restoreIncident',{id:t.id,version:t.version},[],'Restore incident')))
+    list.append(row)
+  }
+}
 function renderCustomers(){
   const {me,requests}=workplace
   const query=$('findClient').value.toLowerCase().trim()
@@ -493,6 +520,7 @@ function renderCustomers(){
       const line=node('article','','caseRow')
       const meta=[t.id,t.channel||t.customer.channel,t.team,t.owner,new Date(t.created).toLocaleDateString()].filter(Boolean)
       line.append(node('span',t.stage||t.status,'badge '+(t.closed?'green':'blue')),node('h3',t.summary),node('small',meta.join(' · ')))
+      if(me.role==='company' && !t.ticketId) line.append(action('Edit customer',()=>editCustomer(t)))
       if(t.status){
         line.append(action('View request',()=>{show(5);$('request-'+t.id).scrollIntoView({block:'center'})}))
       }else{
@@ -519,10 +547,11 @@ function operation(title,description,operationName,payload={},controls=[],button
   formNode.append(node('h2',title),node('p',description))
   for(const [name,caption,type='input',choices,initial] of controls){
     const field=labeledControl(formNode,type,name,caption,choices)
-    field.required=true
+    field.required=name!=='company'
+    if(name==='customerEmail') field.type='email'
     if(initial) field.value=initial
     if(type==='textarea') field.rows=4
-    if(type!=='select') field.maxLength=({username:32,display:50,title:operationName==='publishGuide'?100:60,clientCode:20,team:40,name:operationName==='renameTeam'?40:['createService','renameService'].includes(operationName)?50:80,reason:['handoff','publishGuide'].includes(operationName)?1000:400})[name]||80
+    if(type!=='select') field.maxLength=({customerEmail:160,company:100,username:32,display:50,title:operationName==='publishGuide'?100:60,clientCode:20,team:40,name:operationName==='renameTeam'?40:['createService','renameService'].includes(operationName)?50:80,reason:['handoff','publishGuide'].includes(operationName)?1000:400})[name]||80
   }
   const failure=node('p','','red')
   failure.setAttribute('role','alert')
@@ -565,7 +594,9 @@ function operation(title,description,operationName,payload={},controls=[],button
       const data=await api(operationName,values)
       box.close()
       if(dialog.open) dialog.close()
+      if(operationName==='editCustomer' && view===6) $('findClient').value=''
       applyState(data)
+      if(operationName==='restoreIncident'){show(0);clearFilters()}
       if(data.invite){
         const company=data.companies?.find(c=>c.code===values.clientCode?.trim().toUpperCase())
         const proposal=data.proposals?.find(p=>p.id===values.id)
@@ -720,6 +751,7 @@ function renderTeam(){
   }
 }
 function renderIncoming(){
+  renderBin()
   const root=$('incoming')
   root.replaceChildren()
   for(const t of workplace.incoming){
@@ -756,6 +788,11 @@ function renderCaseActions(t){
   if(!t.closed && me.role==='company'){
     root.append(assignmentButton(t))
     if(t.handoff) root.append(action('Cancel handoff',()=>operation('Cancel handoff',t.id+' · Cancel the handoff before resolving this incident. Save other changes first.','cancelHandoff',payload)))
+  }
+  if(me.role==='company'){
+    const remove=action('Delete incident',()=>operation('Delete '+t.id+'?',t.summary+' · Move this incident, its linked request and any published guide to the recycle bin. Unsaved edits will be lost.','deleteIncident',payload,[],'Move to recycle bin'))
+    remove.className='red'
+    root.append(action(t.customer?'Edit customer':'Add customer',()=>editCustomer(t)),remove)
   }
   if(t.closed && me.role==='company'){
     root.append(action('Reopen incident',()=>{

@@ -41,6 +41,12 @@ Open an unresolved incident in Overview and select **Assign incident** or **Reas
 
 If the destination has no active lead, management reviews incoming handoffs in Overview and staffing decisions in Management. These vacancy checks apply to staffing and handoffs only. Management can always review other users’ incident requests.
 
+## Recycle bin and customer corrections
+
+Company management can open any incident and select **Delete incident**. Confirming moves the saved case to **Overview → Recycle bin**. The linked request, handoff and published guide are hidden until restoration. There is no automatic purge. Restoration retains the original history, creation time and SLA clock. Open work returns to the queue if its owner is no longer available in that team.
+
+Use **Edit customer** in Customers or open an incident to add or correct its customer name, email, company and channel. Changes apply only to that record and its linked request. Other cases may share an email address and are left unchanged. Activity records identify the editor and case without copying contact values into the log.
+
 ## Complaint lifecycle
 
 Customer Care and management route complaints. Leads assign team work. Assignees record responses and can flag Pending with a reason or mark Resolved with a resolution. The owner or responsible lead may request a handoff. The receiving lead accepts and assigns or declines with a reason. The same incident retains the conversation, decisions and status changes. Refresh the queue for new work. Concurrent edits require the latest case version.

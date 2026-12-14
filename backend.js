@@ -176,7 +176,7 @@ async function personnel(q,me,input,notify,log){
   async function release(id,from){
     for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',id)){
       const t=JSON.parse(row.body)
-      if(t.closed) continue
+      if(t.closed||t.deleted) continue
       t.owner='Unassigned'
       t.stage='Open'
       t.version++
@@ -358,8 +358,11 @@ async function snapshot(q,me){
   const admin=me.role==='company'
   const mine=await membership(q,me.id)
   const teams=(await q('SELECT name FROM relay_teams ORDER BY name')).map(t=>t.name)
-  const rows=admin||mine.lead||isCare(mine)?await q('SELECT * FROM relay_cases'):
+  const raw=admin||mine.lead||isCare(mine)?await q('SELECT * FROM relay_cases'):
     await q('SELECT * FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
+  const removed=raw.filter(r=>JSON.parse(r.body).deleted)
+  const bin=admin?removed.map(r=>JSON.parse(r.body)).map(({id,version,summary,stage,team,deleted})=>({id,version,summary,stage,team,deleted})).sort((a,b)=>b.deleted.at-a.deleted.at):[]
+  const rows=raw.filter(r=>!JSON.parse(r.body).deleted)
   const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
     (mine.lead && JSON.parse(r.body).team===mine.team)||(isCare(mine)&&JSON.parse(r.body).customer)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
   const people=(await q('SELECT j.title,p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person LEFT JOIN relay_titles j ON j.person=p.id WHERE p.role!=\'admin\' ORDER BY p.username'))
@@ -368,14 +371,14 @@ async function snapshot(q,me){
   const events=admin?await q('SELECT actor,message,at_ms FROM relay_events ORDER BY at_ms DESC LIMIT 200'):[]
   const requests=(admin||isCare(mine)?await q('SELECT body FROM relay_requests'):
     await q('SELECT body FROM relay_requests WHERE requester=?',me.id))
-    .map(r=>JSON.parse(r.body)).sort((a,b)=>b.created-a.created)
+    .map(r=>JSON.parse(r.body)).filter(r=>!r.deleted).sort((a,b)=>b.created-a.created)
   const vacant=admin?teams.filter(team=>!people.some(p=>p.team===team&&p.lead&&p.status==='active')):[]
   const careFallback=vacant.some(team=>team.toLowerCase()===q.settings.care.toLowerCase())
   const routing=isCare(mine)||admin?await q("SELECT p.display,p.username,r.team FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND p.role='member'"):[]
   const proposals=(admin||mine.lead)?(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body)).filter(d=>admin||d.team===mine.team||d.author===me.id).sort((a,b)=>b.created-a.created):[]
   const incoming=admin||mine.lead?rows.map(r=>JSON.parse(r.body)).filter(t=>t.handoff&&(admin?vacant.includes(t.handoff.to):t.handoff.to===mine.team)).map(t=>({id:t.id,team:t.team,summary:t.summary,version:t.version,handoff:t.handoff})):[]
-  const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body))
-  return {vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
+  const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body)).filter(g=>!g.deleted)
+  return {bin,vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
 }
 
 async function dispatch(root,input,session,ip,bootstrap){
@@ -398,6 +401,10 @@ async function dispatch(root,input,session,ip,bootstrap){
   }
   async function careIds(){
     return (await q("SELECT p.id FROM relay_people p JOIN relay_roster r ON p.id=r.person WHERE p.status='active' AND lower(r.team)=lower(?)",q.settings.care)).map(p=>p.id)
+  }
+  async function getCase(id,includeDeleted=false){
+    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',id)
+    if(row && (includeDeleted||!JSON.parse(row.body).deleted)) return row
   }
   async function managerId(){
     return (await q("SELECT id FROM relay_people WHERE role='company'"))[0]?.id
@@ -497,9 +504,72 @@ async function dispatch(root,input,session,ip,bootstrap){
     if(changing) await q('UPDATE relay_people SET password_hash=? WHERE id=?',await digest(password),me.id)
     await q('DELETE FROM relay_sessions WHERE person=? AND digest<>?',me.id,sessionId)
     await log(me,changing?'Changed password and ended other sessions':'Saved profile and ended other sessions')
+  } else if(['deleteIncident','restoreIncident','editCustomer'].includes(action)){
+    check(admin)
+    const id=clean(input.id,60)
+    const restoring=action==='restoreIncident'
+    const editing=action==='editCustomer'
+    const customer=editing?customerFrom(input):null
+    if(editing) check(customer && (input.company==null||typeof input.company==='string'&&input.company.length<=100),'Provide valid customer details.',400)
+    if(editing && id.startsWith('REQ-')){
+      const [record]=await q('SELECT body FROM relay_requests WHERE id=?',id)
+      check(record,'Request unavailable.',404)
+      const r=JSON.parse(record.body)
+      check(!r.ticketId && r.customer && (r.customerVersion||0)===input.version,'Customer record changed. Refresh first.',409)
+      r.customer=customer
+      r.customerVersion=input.version+1
+      await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(r),id)
+      await log(me,'Edited customer details · '+id)
+      return {data:await snapshot(q,me)}
+    }
+    const row=await getCase(id,restoring)
+    check(row,'Incident unavailable.',404)
+    const t=JSON.parse(row.body)
+    check(t.version===input.version && Boolean(t.deleted)===restoring,'Incident changed. Refresh first.',409)
+    let message
+    if(editing){
+      message=t.customer?'Edited customer details':'Added customer details'
+      t.customer=customer
+    }else if(restoring){
+      delete t.deleted
+      message='Restored incident'
+      if(!t.closed && row.assignee){
+        const [active]=await q("SELECT p.id FROM relay_people p JOIN relay_roster r ON r.person=p.id WHERE p.id=? AND p.status='active' AND r.team=?",row.assignee,t.team)
+        if(!active){
+          row.assignee=null
+          t.owner='Unassigned'
+          t.stage='Open'
+          message+=' · Former owner unavailable, returned to queue'
+        }
+      }
+    }else{
+      t.deleted={at:now,by:label(me)}
+      message='Moved incident to recycle bin'
+    }
+    if(t.requestId){
+      const [record]=await q('SELECT body FROM relay_requests WHERE id=?',t.requestId)
+      if(record){
+        const r=JSON.parse(record.body)
+        if(editing) r.customer=customer
+        r.deleted=!!t.deleted
+        await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(r),r.id)
+      }
+    }
+    if(!editing){
+      const [record]=await q('SELECT body FROM relay_guides WHERE id=?',id)
+      if(record){
+        const guide=JSON.parse(record.body)
+        guide.deleted=!!t.deleted
+        await q('UPDATE relay_guides SET body=? WHERE id=?',JSON.stringify(guide),id)
+      }
+    }
+    t.version++
+    t.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\n'+message)
+    await q('UPDATE relay_cases SET body=?,assignee=? WHERE id=?',JSON.stringify(t),row.assignee,id)
+    await log(me,message+' · '+id)
   } else if(action==='assignIncident'){
     check(admin)
-    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
+    const row=await getCase(clean(input.id,60))
     check(row,'Incident unavailable.',404)
     const t=JSON.parse(row.body)
     check(!t.closed && input.version===t.version,'Incident changed or closed. Refresh first.',409)
@@ -521,7 +591,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     await log(me,t.id+' · '+message)
   } else if(['handoff','decideHandoff','cancelHandoff','publishGuide'].includes(action)){
     const mine=await membership(q,me.id)
-    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
+    const row=await getCase(clean(input.id,60))
     check(row && (!admin || action==='decideHandoff'||action==='cancelHandoff'))
     const t=JSON.parse(row.body)
     const manages=mine.lead && mine.team===t.team
@@ -579,7 +649,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     await q('UPDATE relay_cases SET body=?,assignee=? WHERE id=?',JSON.stringify(t),row.assignee,t.id)
     await log(me,action+' · '+t.id)
   } else if(action==='contact'){
-    const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
+    const row=await getCase(clean(input.id,60))
     const mine=await membership(q,me.id)
     const ticket=row && JSON.parse(row.body)
     check(ticket?.customer && (isCare(mine)||row.assignee===me.id||(mine.lead && mine.team===ticket.team)))
@@ -617,6 +687,7 @@ async function dispatch(root,input,session,ip,bootstrap){
       const [record]=await q('SELECT * FROM relay_requests WHERE id=?',clean(input.requestId,60))
       check(record,'Request unavailable.',404)
       request=JSON.parse(record.body)
+      check((request.customerVersion||0)===(input.customerVersion||0),'Customer details changed. Refresh before reviewing.',409)
       requester=record.requester
       check(request.status==='Pending','This request has already been reviewed. Refresh the queue.',409)
       check(requester!==me.id,'Another reviewer must handle your request.')
@@ -636,7 +707,7 @@ async function dispatch(root,input,session,ip,bootstrap){
       check(input.team,'Select a receiving team.',400)
     }
     const id=clean(input.id,60)
-    const [row]=id?await q('SELECT * FROM relay_cases WHERE id=?',id):[]
+    const row=id?await getCase(id):null
     check(!id||row,'Ticket unavailable.',404)
     const old=row?JSON.parse(row.body):null
     check(row||admin||isCare(mine),'Only Customer Care and company management can create incidents. Submit a request instead.')
