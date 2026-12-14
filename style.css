@@ -1,0 +1,67 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f8;color:#182c32;font:14px/1.45 "Segoe UI",sans-serif}
+header{background:#102e30;color:white}
+main,nav{width:min(1140px,92%);margin:auto}
+nav,strong,.bar,.filters,footer{display:flex;align-items:center;gap:12px}
+nav{height:72px;color:#c5d6d6}
+strong{color:white;font-size:23px;letter-spacing:-1px;padding-right:22px;border-right:1px solid #456161}
+nav small{margin-left:auto;color:#adf5cb}
+.bar,footer{justify-content:space-between}
+main{padding:32px 0}
+h1,h2,p{margin:0}
+h1{font-size:32px;letter-spacing:-1px}
+h2{font-size:19px}
+#date,footer,th,small,#history p{color:#62737f}
+button,input,select,textarea{border:1px solid #d8dfe4;background:white;color:inherit;padding:10px 13px;border-radius:8px;font:inherit;min-width:0}
+button,select{cursor:pointer}
+button{font-weight:600}
+button:hover,tbody tr:hover{background:#eff9f5}
+.primary{background:#08775e;color:white;border:none;padding:12px 18px}
+.primary:hover{background:#065844}
+#metrics,.pair{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:26px 0}
+#metrics button,.panel,dialog{border:1px solid #dfe5e9;border-radius:15px;box-shadow:0 3px 6px #12253305}
+#metrics button{text-align:left;padding:18px 20px;position:relative}
+#metrics b{display:block;font-size:32px;margin-top:6px}
+#metrics i{position:absolute;right:16px;bottom:20px;font-style:normal;font-size:20px;border-radius:12px;background:var(--bg);color:var(--ink);width:40px;text-align:center;line-height:40px}
+#metrics [aria-pressed=true]{border-color:#08775e;background:#e7faf2}
+.panel{background:white;overflow:hidden}
+.panel .bar,.filters{padding:20px 24px}
+.filters{padding-top:0;flex-wrap:wrap}
+#search{flex:1;min-width:min(240px,100%)}
+#count{background:#eef2f4;border-radius:12px;padding:3px 9px;font-size:13px}
+table{border-collapse:collapse;width:100%;text-align:left}
+th,td{padding:15px 18px;border-top:1px solid #e9edef}
+th{background:#f8fafb;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+td:first-child{width:37%;overflow-wrap:anywhere}
+td button,footer button,#clear{border:none;color:#086c5a;padding:0;text-align:left;background:transparent}
+td button{display:block;color:#162f39;margin-bottom:3px}
+tr{cursor:pointer}
+.badge{display:inline-block;padding:4px 9px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--bg);color:var(--ink)}
+.red,#error,#warning{--bg:#ffe8e9;--ink:#b22238;color:#b22238}
+.orange{--bg:#fff1da;--ink:#985600}
+.blue{--bg:#e6efff;--ink:#275ba1}
+.green{--bg:#dcf7eb;--ink:#00674e}
+.gray{--bg:#edf0f4;--ink:#4e6173}
+footer,#empty{padding:20px 4px;font-size:13px;text-align:center}
+dialog{width:min(500px,94%);padding:24px;color:inherit}
+dialog::backdrop{background:#0d293678}
+label{display:block;font-weight:600;margin-top:14px}
+label>*:not(span){display:block;width:100%;margin-top:5px;font-weight:400}
+.pair{grid-template-columns:1fr 1fr;gap:0 12px;margin:0}
+#due,#error:not(:empty),form .primary,#history p{margin-top:14px}
+#history p{border-top:1px solid #ddd;padding-top:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:850px){
+#metrics{grid-template-columns:1fr 1fr;gap:10px}
+nav span,thead{display:none}
+table,tbody{display:block}
+tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #ddd;padding:14px;gap:9px}
+td,td:first-child{width:auto;border:none;padding:0}
+td:first-child{grid-column:1/-1}
+td:last-child:before{content:"SLA · "}
+.filters,.panel .bar{padding:14px}
+.filters>*{flex:auto}
+h1{font-size:24px}
+#metrics button{padding:12px;font-size:13px}
+#metrics i{right:10px;bottom:12px}
+.primary{padding:11px}
+}
