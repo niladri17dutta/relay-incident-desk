@@ -61,7 +61,8 @@ function render() {
     cell(node('button',t.summary),node('small',[t.id,t.customer?.name,t.service,t.team||'No team'].filter(Boolean).join(' · ')))
     cell(node('span',t.level,'badge '+['red','orange','blue','gray'][levels.indexOf(t.level)]))
     cell(node('span',t.stage,'badge '+['gray','blue','green','orange'][stages.indexOf(t.stage)]))
-    cell(t.owner)
+    if(workplace.me.role==='company' && !t.closed) cell(node('div',t.owner),assignmentButton(t))
+    else cell(t.owner)
     cell(node('span',sla(t),overdue(t)||sla(t)==='Missed'?'red':''))
     return row
   }))

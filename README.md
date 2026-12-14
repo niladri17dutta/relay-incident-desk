@@ -24,7 +24,7 @@ The visible app polls every 25 seconds and on return to the tab. The inbox displ
 
 1. Use PLATFORM and admin to sign in with the existing administrator password. Open Client companies. ABC retains the original workplace. Select Set up management for ABC, or Onboard company to provision a new client. Share the company code, username and one-time code privately.
 2. Management opens Activate account, enters its company code and activation code, then chooses a password. Subsequent logins use the company code, username and password. Management can review company cases and activity, create service categories and teams, and invite a lead for each vacant team. Start with Customer Care.
-3. Under My team, leads can propose a hire, promotion, successor or removal for management review. Management can also propose a hire or transfer for the receiving lead to review. The approving user receives the activation code for hires. Nobody approves their own proposal. A transfer or removal releases open work to the original team. A successor takes over leadership and the former lead stays on the team.
+3. Under My team, leads can propose a hire, promotion, successor or removal for management review. Management can also propose a hire or transfer for the receiving lead to review. The approving user receives the activation code for hires. When the receiving team has no active lead, management can decide its pending staffing proposals directly, including those it submitted. A transfer or removal releases open work to the original team. A successor takes over leadership and the former lead stays on the team.
 4. Reset access signs the target out and issues a single-use code valid for 24 hours. The platform administrator resets company access, management resets leads and leads reset their own members. Users choose their own passwords.
 
 ## Profile and directory
@@ -34,6 +34,12 @@ Every signed-in user can open **Edit Profile**, confirm the current password and
 Company management can invite members directly, appoint a lead to a vacant team or remove a member or lead immediately. Direct changes bypass proposal review. Removing an account revokes sessions and pending activation codes, retaining case history and returning open work to the queue. The proposal option remains available for reviewed hires. In the company directory, select an active member and use **Transfer directly** for an immediate move or **Request transfer** for a reviewed move. **Promote to team lead** fills a vacancy. **Replace team lead** appoints the selected member and keeps the previous lead as a member. On an active lead’s row, **Demote to member** leaves the position vacant and keeps their assigned cases. **Transfer team lead** moves them immediately as a member or lead. Choosing Team lead for an occupied destination explicitly replaces the current lead, who stays as a member. Both actions leave the original team without a lead. Appoint a new lead to resume lead-only reviews. Direct actions notify affected staff, supersede conflicting proposals and appear in company activity.
 
 Management can rename teams and service categories. The intake role follows the renamed Customer Care team. Historical notes retain their original wording.
+
+## Management coverage
+
+Open an unresolved incident in Overview and select **Assign incident** or **Reassign incident**. Choose the destination team and an active owner. Direct routing supersedes any outstanding handoff and preserves the status and deadline. Management cannot edit the work notes or close the case.
+
+If the destination has no active lead, management reviews incoming handoffs in Overview and staffing decisions in Management. If Customer Care has no active lead, management may also review other users’ incident requests in Requests. Direct intake remains with Customer Care. The server checks for an active lead again at decision time.
 
 ## Complaint lifecycle
 

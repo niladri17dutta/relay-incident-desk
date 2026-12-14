@@ -343,6 +343,57 @@ test('company can vacate leadership, move a lead and explicitly replace a destin
   assert.equal((await state(one)).me.lead,false)
   assert.equal((await state(one)).me.team,'Operations')
 })
+test('management assigns and reassigns without work edits or cross-company access',async()=>{
+  const payload={...ticket,summary:'Assign by company',service:'Billing',owner:'Unassigned',team:'Support',stage:'Open'}
+  const item=(await call('ticket',payload,care)).tickets.find(t=>t.summary===payload.summary)
+  const assign={id:item.id,version:item.version,team:'Operations',username:'senior'}
+  for(const actor of [admin,care]) await call('assignIncident',assign,actor,403)
+  await call('assignIncident',assign,other,404)
+  await call('assignIncident',{...assign,team:'Support'},manager,400)
+  const assigned=(await call('assignIncident',assign,manager)).tickets.find(t=>t.id===item.id)
+  assert.equal(assigned.owner,'senior (@senior)')
+  assert.equal(assigned.stage,'Open')
+  assert.equal(assigned.created,item.created)
+  await call('assignIncident',assign,manager,409)
+  const updated=await call('assignIncident',{...assign,version:assigned.version,username:'operator'},manager)
+  assert.equal(updated.tickets.find(t=>t.id===item.id).owner,'operator (@operator)')
+  await call('ticket',{...assigned,note:'Change'},manager,403)
+  const resolved=updated.tickets.find(t=>t.closed)
+  await call('assignIncident',{...assign,id:resolved.id,version:resolved.version},manager,409)
+})
+test('vacant lead coverage handles old and new handoffs and staffing until a lead returns',async()=>{
+  const state=async user=>call('state',{},user)
+  const person=(await state(care)).me
+  const target={username:person.username,personId:person.id,from:person.team}
+  const proposal=await call('hire',{username:'intake2',display:'Intake Two',team:person.team},manager)
+  const id=proposal.proposals.find(p=>p.username==='intake2').id
+  const fromLead=await call('hire',{username:'third',display:'Third'},care)
+  const leadProposal=fromLead.proposals.find(p=>p.username==='third').id
+  const source=(await call('login',{username:'operator',password})).cookie
+  const item=(await state(source)).tickets.find(t=>t.summary==='Assign by company')
+  const send=async t=>call('handoff',{id:t.id,version:t.version,to:person.team,reason:'Customer review'},source)
+  await send(item)
+  const decision={id:item.id,version:item.version+1,approve:false,reason:'Need details'}
+  await call('decideHandoff',decision,manager,403)
+  await call('staffDecision',{id,approve:true},manager,403)
+  const req=(await call('request',{...ticket,service:'Billing',details:'Review'},source)).requests.find(r=>r.status==='Pending')
+  const route={requestId:req.id,team:person.team,owner:'Care (@care)'}
+  await call('approve',route,manager,403)
+  const vacancy=await call('demoteDirect',target,manager)
+  assert.ok(vacancy.careFallback && vacancy.incoming.some(t=>t.id===item.id))
+  await call('decideHandoff',decision,manager)
+  await send((await state(source)).tickets.find(t=>t.id===item.id))
+  const accepted=await call('decideHandoff',{...decision,version:item.version+3,approve:true,username:'care'},manager)
+  assert.equal(accepted.tickets.find(t=>t.id===item.id).owner,route.owner)
+  await call('approve',route,manager)
+  await call('staffDecision',{id:leadProposal,approve:false,reason:'Review later'},manager)
+  const own=(await call('request',{...ticket,service:'Billing',details:'Self'},manager)).requests.find(r=>r.requester.includes('@director')&&r.status==='Pending')
+  await call('approve',{...route,requestId:own.id},manager,403)
+  await call('leadDirect',{...target,previous:null},manager)
+  await call('staffDecision',{id,approve:true},manager,403)
+  await call('demoteDirect',target,manager)
+  assert.ok((await call('staffDecision',{id,approve:true},manager)).invite)
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)

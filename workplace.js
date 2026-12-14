@@ -51,14 +51,14 @@ function applyState(data){
   filter.replaceChildren(new Option('All teams',''),new Option('No team','-'))
   options(filter,data.teams)
   filter.value=data.teams.includes(selected)||selected==='-'?selected:''
-  const reviews=data.proposals.filter(p=>p.status==='Pending'&&p.author!==data.me.id&&p.review===(admin?'company':'lead')).length
+  const reviews=data.proposals.filter(p=>p.status==='Pending'&&canReviewStaff(p)).length
   $('teamTab').textContent=(admin?'Management':'My team')+(reviews?' ('+reviews+')':'')
   if(!admin && !data.me.team && view===4) show(0)
   $('teamTab').hidden=!admin && !data.me.team
   $('scope').hidden=false
   setText('identity',data.client.name+' · '+data.me.display)
   setText('account','Edit Profile')
-  setText('scopeText',admin?data.client.name+' management · All complaints':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
+  setText('scopeText',admin?data.client.name+' management · Assign or reassign open incidents in Overview':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
   setText('mode','Private workplace · Synced '+new Date().toLocaleTimeString())
   setText('warning','')
   if(first){
@@ -107,7 +107,7 @@ function prepareEditor(ticket){
   populate()
   fields.owner.disabled=!manages && !!ticket
   for(const name of ['summary','service','stage','level']) fields[name].disabled=!!notesOnly
-  setText('reporter',ticket?'Reported by '+ticket.reporter+(readonly?' · Read only':notesOnly?' · You can add work notes.':''):'')
+  setText('reporter',ticket?'Reported by '+ticket.reporter+(admin && !ticket.closed?' · Management can change ownership':readonly?' · Read only':notesOnly?' · You can add work notes.':''):'')
 }
 async function submitTicket(data){
   const button=form.querySelector('.primary')
@@ -246,7 +246,7 @@ function requestEditor(request=null,decline=false){
       why.rows=4
     }else{
       const team=field('select','team','Receiving team',workplace.teams)
-      team.value=request.team||workplace.me.team
+      team.value=request.team||workplace.me.team||workplace.careTeam
       const owner=field('select','owner','Assign to')
       team.onchange=()=>{
         owner.replaceChildren(new Option('Unassigned','Unassigned'))
@@ -279,7 +279,7 @@ function renderRequests(){
   const {me,requests}=workplace
   const inbox=$('requests')
   const description=me.care?'Review incoming requests. Approve to open an incident, or decline with a reason.':
-    me.role==='company'?'All workplace requests. '+workplace.careTeam+' reviews and routes each submission.':
+    workplace.careFallback?'No active intake lead. Management can approve or decline requests submitted by other people.':me.role==='company'?'All workplace requests. '+workplace.careTeam+' reviews and routes each submission.':
     'Track your submissions to '+workplace.careTeam+'. Approved requests include the incident number.'
   inbox.replaceChildren(node('p',description,'requestIntro'))
   const pending=requests.filter(r=>r.status==='Pending').reverse()
@@ -292,7 +292,7 @@ function renderRequests(){
       item.id='request-'+r.id
       if(r.customer) item.append(customerInfo(r.customer))
       item.prepend(node('span',r.status,'badge '+({Pending:'orange',Approved:'green',Declined:'red'})[r.status]))
-      if(r.status==='Pending' && me.care){
+      if(r.status==='Pending' && (me.care||workplace.careFallback)){
         if(r.requester===accountName(me)) item.append(node('p','Another '+workplace.careTeam+' member must review this request.'))
         else item.append(action('Review & approve',()=>requestEditor(r)),action('Decline',()=>requestEditor(r,true)))
       }else if(r.reviewed){
@@ -527,6 +527,19 @@ function operation(title,description,operationName,payload={},controls=[],button
   failure.setAttribute('role','alert')
   const submit=node('button',buttonLabel,'primary')
   const cancel=action('Cancel',()=>box.close())
+  if(operationName==='assignIncident'){
+    const owner=formNode.elements.username
+    const team=formNode.elements.team
+    team.onchange=()=>{
+      owner.replaceChildren(new Option('Select a member',''))
+      const current=tickets.find(t=>t.id===payload.id)
+      for(const p of workplace.people){
+        if(p.team===team.value && p.status==='active' && p.role==='member' && accountName(p)!==current?.owner)
+          owner.add(new Option(accountName(p)+(p.lead?' · Lead':''),p.username))
+      }
+    }
+    team.onchange()
+  }
   if(operationName==='moveLead'){
     const notice=node('p')
     notice.setAttribute('aria-live','polite')
@@ -587,6 +600,11 @@ function renderPlatform(){
   root.append(list,card('Platform activity',...events.map(e=>node('p',new Date(Number(e.at_ms)).toLocaleString()+' · '+e.message))))
 }
 const personInputs=[['display','Full name'],['username','Username'],['title','Job title']]
+function canReviewStaff(d){
+  const {me,vacant}=workplace
+  if(me.role==='company') return d.review==='company' || vacant.includes(d.team)
+  return me.lead && d.team===me.team && d.author!==me.id && d.review==='lead'
+}
 function renderTeam(){
   const {me,people,teams,services,proposals,events}=workplace
   const manager=me.role==='company'
@@ -596,6 +614,12 @@ function renderTeam(){
   const waiting=proposals.filter(p=>p.status==='Pending')
   root.replaceChildren(stats([['Active staff',active.length],['Team leads',active.filter(p=>p.lead).length],['Pending decisions',waiting.length]]))
   if(manager){
+    if(workplace.vacant.length){
+      const coverage=card('Teams without an active lead',node('p',workplace.vacant.join(' · ')),node('p','Review staffing decisions below. Open Overview for handoffs and incident assignments.'))
+      coverage.append(action('Overview · '+workplace.incoming.length+' incoming handoffs',()=>show(0)))
+      if(workplace.careFallback) coverage.append(action('Review incident requests',()=>show(5)))
+      root.append(coverage)
+    }
     const config=card('Company settings',node('p','Configure your teams and service categories. Invite leads for vacant teams. Direct invitations and removals take effect without another approval.'))
     const buttons=node('div','','ops')
     buttons.append(action('＋ Team',()=>operation('New team','Create a team in '+workplace.client.name+'.','createTeam',{},[['team','Team name']])),
@@ -626,8 +650,8 @@ function renderTeam(){
     if(!manager||choices.length) approval.append(action('Propose member',()=>operation('Member onboarding',manager?'The receiving lead must approve before an account is created.':'Company management must approve before an account is created.','hire',{},[...personInputs,...(manager?[['team','Team','select',choices]]:[])],'Submit proposal')))
     for(const d of waiting){
       const block=node('div','','caseRow')
-      block.append(node('b',d.kind+' · '+d.display+' (@'+d.username+')'),node('p',[d.from&&d.from!==d.team?d.from+' → '+d.team:d.team,d.title,d.proposal].filter(Boolean).join(' · ')),node('small','Proposed by '+d.by+' · Awaiting '+(d.review==='company'?'management':d.team+' lead')))
-      if((manager||d.team===me.team) && d.author!==me.id && d.review===(manager?'company':'lead')){
+      block.append(node('b',d.kind+' · '+d.display+' (@'+d.username+')'),node('p',[d.from&&d.from!==d.team?d.from+' → '+d.team:d.team,d.title,d.proposal].filter(Boolean).join(' · ')),node('small','Proposed by '+d.by+' · Awaiting '+(workplace.vacant.includes(d.team)?'management · no active lead':d.review==='company'?'management':d.team+' lead')))
+      if(canReviewStaff(d)){
         block.append(action('Approve',()=>operation('Approve '+d.kind.toLowerCase(),d.display+' · '+d.team+' · '+d.title+(d.kind==='Lead promotion'?' · The current lead will return to member status.':'')+(d.kind==='Transfer'?' · Open work returns to the original team.':''),'staffDecision',{id:d.id,approve:true},[],'Approve')),
           action('Decline',()=>operation('Decline proposal',d.display+' · '+d.team,'staffDecision',{id:d.id,approve:false},[['reason','Reason','textarea']])))
       }
@@ -659,7 +683,7 @@ function renderTeam(){
     }
     if(manager && p.lead && p.status==='active'){
       const target={username:p.username,personId:p.id,from:p.team}
-      const impact=p.team+' will have no lead until you appoint one. Pending proposals by this lead will be superseded.'
+      const impact=p.team+' will have no lead until you appoint one. Management can review pending proposals while the position is vacant.'
       ops.append(action('Demote to member',()=>operation('Demote '+who+'?',impact+' They keep their assigned cases and lose lead permissions immediately.','demoteDirect',target,[],'Demote now')))
       const destinations=teams.filter(t=>t!==p.team)
       if(destinations.length) ops.append(action('Transfer team lead',()=>operation('Transfer '+who,impact+' Open assignments return to the original queue. No approval is required.','moveLead',target,[['team','Destination team','select',destinations],['destinationRole','New role','select',['Member','Team lead']]],'Transfer now')))
@@ -698,13 +722,27 @@ function renderIncoming(){
   const root=$('incoming')
   root.replaceChildren()
   for(const t of workplace.incoming){
-    const box=card('Incoming handoff · '+t.id,node('b',t.summary),node('p',t.team+' · '+t.handoff.by+' · '+t.handoff.reason))
-    const eligible=workplace.people.filter(p=>p.status==='active'&&p.team===workplace.me.team).map(p=>p.username)
+    const box=card('Incoming handoff · '+t.id+' → '+t.handoff.to,node('b',t.summary),node('p',t.team+' · '+t.handoff.by+' · '+t.handoff.reason))
+    const eligible=workplace.people.filter(p=>p.status==='active'&&p.team===t.handoff.to).map(p=>p.username)
     const payload={id:t.id,version:t.version}
-    box.append(action('Accept and assign',()=>operation('Accept '+t.id,t.summary,'decideHandoff',{...payload,approve:true},[['username','Assign to username','select',eligible]])),
-      action('Decline handoff',()=>operation('Decline '+t.id,t.summary,'decideHandoff',{...payload,approve:false},[['reason','Reason','textarea']])))
+    if(!eligible.length) box.append(node('p','Add an active member to accept this handoff.'))
+    if(eligible.length) box.append(action('Accept and assign',()=>operation('Accept '+t.id,t.summary,'decideHandoff',{...payload,approve:true},[['username','Assign to username','select',eligible]])))
+    box.append(action('Decline handoff',()=>operation('Decline '+t.id,t.summary,'decideHandoff',{...payload,approve:false},[['reason','Reason','textarea']])))
     root.append(box)
   }
+}
+function assignmentButton(t){
+    const payload={id:t.id,version:t.version}
+    const candidates=workplace.people.filter(p=>p.role==='member'&&p.status==='active'&&p.team&&accountName(p)!==t.owner)
+    const teams=workplace.teams.filter(team=>candidates.some(p=>p.team===team))
+    const caption=t.owner==='Unassigned'?'Assign incident':'Reassign incident'
+    if(teams.length) return action(caption,e=>{
+      e.stopPropagation()
+      operation(caption+' · '+t.id,
+      'Current assignment · '+(t.team||'No team')+' / '+t.owner+'. Select a team and active owner. Status and deadline stay unchanged.'+(t.handoff?' This replaces the pending handoff to '+t.handoff.to+'.':''),
+      'assignIncident',payload,[['team','Team','select',teams,teams.includes(t.team)?t.team:teams[0]],['username','New owner','select',[]]],'Assign now')
+    })
+    return node('small','No other active team members available.')
 }
 function renderCaseActions(t){
   const root=$('handoffActions')
@@ -713,13 +751,16 @@ function renderCaseActions(t){
   const me=workplace.me
   const lead=me.lead&&me.team===t.team
   const payload={id:t.id,version:t.version}
-  if(t.handoff) root.append(node('p','Awaiting '+t.handoff.to+' lead · '+t.handoff.reason))
+  if(t.handoff) root.append(node('p','Awaiting review by '+t.handoff.to+' or management · '+t.handoff.reason))
+  if(!t.closed && me.role==='company'){
+    root.append(assignmentButton(t))
+  }
   if(t.closed && lead){
     root.append(action('Publish resolution guide',()=>operation('Publish for this company','Remove personal details. All staff in this company can search this guide.','publishGuide',payload,[['title','Anonymized complaint'],['reason','Steps that resolved it','textarea']],'Publish guide')))
   }
   if(!t.closed&&(lead||t.owner===accountName(me))){
     const destinations=workplace.teams.filter(team=>team!==t.team)
     if(t.handoff) root.append(action('Cancel handoff',()=>operation('Cancel handoff',t.id,'cancelHandoff',payload)))
-    else if(destinations.length) root.append(action('Request team handoff',()=>operation('Hand off '+t.id,'Save any work notes first. The receiving lead must accept before this case changes hands.','handoff',payload,[['to','Receiving team','select',destinations],['reason','What was tried and what is needed?','textarea']],'Send for approval')))
+    else if(destinations.length) root.append(action('Request team handoff',()=>operation('Hand off '+t.id,'Save any work notes first. The receiving lead or management must accept before this case changes hands.','handoff',payload,[['to','Receiving team','select',destinations],['reason','What was tried and what is needed?','textarea']],'Send for approval')))
   }
 }
