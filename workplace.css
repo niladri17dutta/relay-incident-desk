@@ -1,0 +1,26 @@
+[hidden]{display:none!important}
+#account{background:#ffffff12;border-color:#ffffff42;color:white;padding:7px 14px}
+#identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scope{margin-top:14px;padding:8px 14px;background:#dcf5ed;color:#175f50;display:flex;align-items:center;justify-content:space-between;border-radius:8px;gap:12px}
+#scope button{background:transparent;color:inherit;border:0;padding:5px}
+#access,#invitation{max-width:445px}
+#access p,#invitation p,#reporter:not(:empty),#warning:not(:empty){margin:12px 0}
+#accessError{color:#af2332}
+#switchAccess,#logout{margin-top:12px}
+#credentials button,#switchAccess,#logout,#secret{width:100%}
+#secret{font-family:monospace;resize:none;word-break:break-all}
+.invite,.person,.event,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.invite{align-items:flex-end;margin:8px 0 22px}
+.invite label{flex:1;min-width:150px}
+.person,.event{padding:16px 0;border-top:1px solid #e4eaef;overflow-wrap:anywhere}
+.person>div:first-child{flex:1;min-width:180px}
+.person small{display:block;margin-top:4px}
+.actions button:last-child,#logout{color:#a2293b}
+.event small{min-width:175px}
+#people,#scope,td,dialog{overflow-wrap:anywhere}
+.tabs{flex-wrap:wrap}
+#editor select{max-width:100%}
+#editor .pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#editor :disabled{opacity:.8}
+@media(max-width:600px){.tabs{gap:8px}.tabs button{padding:12px 0}.invite label{flex-basis:100%}.person{gap:8px}.actions{width:100%}.event{display:grid;gap:4px}nav strong{padding-right:5px}}
+
