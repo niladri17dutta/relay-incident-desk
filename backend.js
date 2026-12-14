@@ -185,36 +185,46 @@ async function personnel(q,me,input,notify,log){
       await notify([await leader(t.team)],t.id,'Incident returned to queue')
     }
   }
-  if(action==='leadDirect'||action==='transferDirect'){
+  if(['leadDirect','transferDirect','demoteDirect','moveLead'].includes(action)){
     check(company)
-    check(person?.status==='active' && person.id===input.personId && !existing.lead &&
+    const wasLead=action==='demoteDirect'||action==='moveLead'
+    check(person?.status==='active' && person.id===input.personId && existing.lead===wasLead &&
       existing.team===input.from,'Membership changed. Refresh before continuing.',409)
     const from=existing.team
-    const previous=await leader(from)
-    let message
-    if(action==='leadDirect'){
-      check(from && (previous||null)===input.previous,'Leadership changed. Refresh before continuing.',409)
-      let former
+    const moving=action==='transferDirect'||action==='moveLead'
+    if(moving) check(team && team!==from && (await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Choose a different existing team.',400)
+    if(action==='moveLead') check(['Member','Team lead'].includes(input.destinationRole),'Select a destination role.',400)
+    const destination=moving?team:from
+    const willLead=action==='leadDirect'||(action==='moveLead'&&input.destinationRole==='Team lead')
+    const previous=await leader(destination)
+    const supersededAuthors=new Set(wasLead?[person.id]:[])
+    async function demote(id){
+      await q('UPDATE relay_roster SET leads=0 WHERE person=?',id)
+      await q("UPDATE relay_titles SET title='Member' WHERE person=? AND lower(title)='team lead'",id)
+      supersededAuthors.add(id)
+    }
+    let former
+    if(willLead){
+      check(destination && (previous||null)===input.previous,'Leadership changed. Refresh before continuing.',409)
       if(previous){
         ;[former]=await q('SELECT display,username FROM relay_people WHERE id=?',previous)
-        await q('UPDATE relay_roster SET leads=0 WHERE person=?',previous)
-        await q("UPDATE relay_titles SET title='Member' WHERE person=? AND lower(title)='team lead'",previous)
+        await demote(previous)
       }
-      await q('UPDATE relay_roster SET leads=1 WHERE person=?',person.id)
-      await q("UPDATE relay_titles SET title='Team lead' WHERE person=? AND lower(title)='member'",person.id)
-      message=from+' · '+label(person)+' promoted to team lead'+(former?' replacing '+label(former):'')
-      await notify([person.id,previous],'STAFF',message)
-    }else{
-      check(team && team!==from && (await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Choose a different existing team.',400)
-      await release(person.id,from)
-      await q('INSERT INTO relay_roster VALUES (?,?,0) ON CONFLICT(person) DO UPDATE SET team=excluded.team',person.id,team)
-      message=label(person)+' transferred · '+(from||'Unassigned')+' → '+team
-      await notify([person.id,previous,await leader(team)],'STAFF',message)
     }
+    const originLead=await leader(from)
+    if(moving) await release(person.id,from)
+    if(wasLead&&!willLead) await demote(person.id)
+    await q('INSERT INTO relay_roster VALUES (?,?,?) ON CONFLICT(person) DO UPDATE SET team=excluded.team, leads=excluded.leads',person.id,destination,willLead?1:0)
+    if(willLead) await q("UPDATE relay_titles SET title='Team lead' WHERE person=? AND lower(title)='member'",person.id)
+    let message=moving?label(person)+' transferred · '+(from||'Unassigned')+' → '+destination+' as '+(willLead?'team lead':'member'):
+      from+' · '+label(person)+(willLead?' promoted to team lead':' demoted to member')
+    if(former) message+=' replacing '+label(former)
+    if(wasLead) message+=' · '+from+' lead position vacant'
+    await notify([person.id,originLead,previous],'STAFF',message)
     for(const row of await q('SELECT body FROM relay_staffing')){
       const d=JSON.parse(row.body)
       if(d.status!=='Pending') continue
-      if(d.subject!==person.id && !(action==='leadDirect' && previous && d.author===previous)) continue
+      if(d.subject!==person.id && !supersededAuthors.has(d.author)) continue
       Object.assign(d,{status:'Superseded',reviewed:Date.now(),reviewer:label(me),reason:message})
       await q('UPDATE relay_staffing SET body=? WHERE id=?',JSON.stringify(d),d.id)
       await notify([d.author],'STAFF','Proposal superseded · '+message)
@@ -455,7 +465,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   if(['renameTeam','renameService'].includes(action)){
     check(admin)
     await renameCategory(q,input,log,me)
-  } else if(['hire','newLead','addDirect','removeDirect','leadDirect','transferDirect','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
+  } else if(['hire','newLead','addDirect','removeDirect','demoteDirect','moveLead','leadDirect','transferDirect','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
     invite=await personnel(q,me,input,notify,log)
   } else if(action==='createService'){
     check(admin)

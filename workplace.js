@@ -527,6 +527,21 @@ function operation(title,description,operationName,payload={},controls=[],button
   failure.setAttribute('role','alert')
   const submit=node('button',buttonLabel,'primary')
   const cancel=action('Cancel',()=>box.close())
+  if(operationName==='moveLead'){
+    const notice=node('p')
+    notice.setAttribute('aria-live','polite')
+    formNode.append(notice)
+    formNode.onchange=()=>{
+      const team=formNode.elements.team.value
+      const leading=formNode.elements.destinationRole.value==='Team lead'
+      const current=workplace.people.find(m=>m.team===team&&m.lead)
+      payload.previous=current?.id||null
+      const replace=leading&&current
+      notice.textContent=replace?accountName(current)+' will remain in '+team+' as a member and lose lead permissions. Their pending proposals will be superseded.':leading?'The vacant lead position in '+team+' will be filled.':'Leadership in '+team+' will stay unchanged.'
+      submit.textContent=replace?'Transfer and replace lead':'Transfer now'
+    }
+    formNode.onchange()
+  }
   formNode.append(failure,submit,cancel)
   formNode.onsubmit=async e=>{
     e.preventDefault()
@@ -641,6 +656,13 @@ function renderTeam(){
     const ops=node('div','','ops')
     if((manager && p.lead)||(me.lead && !p.lead && me.team===p.team)){
       ops.append(action('Reset access',()=>operation('Reset access',who+' will be signed out and must set a new password with a one-time code.','reset',{username:p.username},[],'Issue reset code')))
+    }
+    if(manager && p.lead && p.status==='active'){
+      const target={username:p.username,personId:p.id,from:p.team}
+      const impact=p.team+' will have no lead until you appoint one. Pending proposals by this lead will be superseded.'
+      ops.append(action('Demote to member',()=>operation('Demote '+who+'?',impact+' They keep their assigned cases and lose lead permissions immediately.','demoteDirect',target,[],'Demote now')))
+      const destinations=teams.filter(t=>t!==p.team)
+      if(destinations.length) ops.append(action('Transfer team lead',()=>operation('Transfer '+who,impact+' Open assignments return to the original queue. No approval is required.','moveLead',target,[['team','Destination team','select',destinations],['destinationRole','New role','select',['Member','Team lead']]],'Transfer now')))
     }
     if(!p.lead && p.status==='active'){
       if(manager){

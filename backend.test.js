@@ -309,6 +309,40 @@ test('direct transfers, promotions and replacements are company-only and atomic'
   assert.equal((await call('state',{},second)).me.lead,true)
   assert.ok(final.events.some(e=>e.message.includes('replacing first')))
 })
+test('company can vacate leadership, move a lead and explicitly replace a destination lead',async()=>{
+  const makeLead=async(team,username)=>{
+    await call('createTeam',{team},manager)
+    return activate(await call('newLead',{team,username,display:username},manager))
+  }
+  const one=await makeLead('Support','senior')
+  const two=await makeLead('Operations','operator')
+  const state=async session=>call('state',{},session)
+  const source=(await state(one)).me
+  const target={username:source.username,personId:source.id,from:source.team}
+  const item=(await call('ticket',{...ticket,team:'Support',service:'Billing',owner:'senior (@senior)'},care)).tickets.find(t=>t.owner==='senior (@senior)')
+  for(const actor of [admin,one,care]) await call('demoteDirect',target,actor,403)
+  await call('demoteDirect',target,other,409)
+  const demoted=await call('demoteDirect',target,manager)
+  assert.ok(!demoted.people.some(p=>p.team==='Support'&&p.lead))
+  assert.equal((await state(one)).me.lead,false)
+  assert.equal((await state(one)).tickets[0].owner,item.owner)
+  await call('demoteDirect',target,manager,409)
+  await call('leadDirect',{...target,previous:null},manager)
+  const move={...target,team:'Operations',destinationRole:'Team lead',previous:null}
+  await call('moveLead',move,one,403)
+  await call('moveLead',move,manager,409)
+  assert.equal((await state(one)).me.team,'Support')
+  const result=await call('moveLead',{...move,previous:(await state(two)).me.id},manager)
+  assert.equal(result.tickets.find(t=>t.id===item.id).owner,'Unassigned')
+  assert.equal((await state(two)).me.lead,false)
+  assert.equal((await state(one)).me.team,'Operations')
+  assert.equal((await state(one)).me.lead,true)
+  await call('moveLead',{...move,from:'Operations',team:'Support'},manager)
+  assert.equal((await state(one)).me.lead,true)
+  await call('moveLead',{...move,destinationRole:'Member'},manager)
+  assert.equal((await state(one)).me.lead,false)
+  assert.equal((await state(one)).me.team,'Operations')
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)
