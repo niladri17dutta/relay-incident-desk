@@ -522,7 +522,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   } else if(['handoff','decideHandoff','cancelHandoff','publishGuide'].includes(action)){
     const mine=await membership(q,me.id)
     const [row]=await q('SELECT * FROM relay_cases WHERE id=?',clean(input.id,60))
-    check(row && (!admin || action==='decideHandoff'))
+    check(row && (!admin || action==='decideHandoff'||action==='cancelHandoff'))
     const t=JSON.parse(row.body)
     const manages=mine.lead && mine.team===t.team
     const assigned=row.assignee===me.id
@@ -552,8 +552,9 @@ async function dispatch(root,input,session,ip,bootstrap){
       const h=t.handoff
       check(h,'No pending handoff.',409)
       if(action==='cancelHandoff'){
-        check(assigned||manages)
+        check(admin||assigned||manages)
         message='Cancelled handoff to '+h.to
+        await notify([row.assignee,await leadId(h.to),await leadId(t.team)],t.id,'Handoff cancelled')
       }else{
         check((mine.lead && mine.team===h.to)||(admin && !await leadId(h.to)))
         check(typeof input.approve==='boolean' && (input.approve||reason),'Give a reason for declining.',400)
@@ -642,8 +643,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     const team=input.team===undefined?(old?old.team||'':mine.team):clean(input.team,40)
     check(!team||(await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Unknown team.',400)
     if(row) check(team===(old.team||''),'Request a handoff to change teams.')
-    check(!admin||!row,'Use direct assignment to change ownership.')
-    const manages=(!row && (isCare(mine)||admin))||(mine.lead && team===mine.team)
+    const manages=admin||(!row && isCare(mine))||(mine.lead && team===mine.team)
     check(!row||manages||row.reporter===me.id||row.assignee===me.id)
     check(!old||old.version===input.version,'Ticket changed. Close the editor and refresh.',409)
     const summary=clean(input.summary,100),note=clean(input.note,1500)
@@ -651,9 +651,13 @@ async function dispatch(root,input,session,ip,bootstrap){
     check(validCategory(await categories(q),service,level)&&['Open','In progress','Resolved','Pending'].includes(stage),'Invalid ticket fields.',400)
     let owner=clean(input.owner,100)
     let assignee=null
+    if(admin && old?.closed && stage!=='Resolved' && owner===old.owner){
+      const [active]=await q("SELECT p.id FROM relay_people p JOIN relay_roster r ON r.person=p.id WHERE p.id=? AND p.status='active' AND r.team=?",row.assignee,team)
+      if(!active) owner='Unassigned'
+    }
     if(!manages){
       if(row){
-        check(owner===old.owner,'Only your team lead can reassign tickets.')
+        check(owner===old.owner,'Only management or your team lead can reassign tickets.')
         check(row.assignee===me.id || (stage===old.stage && level===old.level && summary===old.summary && service===old.service),'Only the assigned person can change this ticket. You can add notes.')
         assignee=row.assignee
       } else {
@@ -687,6 +691,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     }
     if(stage==='Resolved' && !ticket.closed){ticket.resolution=note;ticket.resolvedBy=label(me)}
     ticket.closed=stage==='Resolved'?ticket.closed||now:null
+    if(previousStage==='Resolved' && stage!=='Resolved') changed.unshift('Reopened')
     ticket.history.unshift(new Date(now).toISOString()+' · '+label(me)+'\n'+[changed.join(' · '),note].filter(Boolean).join('\n'))
     if(request){
       ticket.requestId=request.id
@@ -725,7 +730,7 @@ async function dispatch(root,input,session,ip,bootstrap){
       for(const id of interested.filter(Boolean)) if(!recipients.has(id)) recipients.set(id,'Incident status · '+stage)
     }
     for(const [recipient,message] of recipients) await notify([recipient],ticket.id,message)
-    await log(me,(row?'Updated ':'Created ')+ticket.id)
+    await log(me,(row?'Updated ':'Created ')+ticket.id+(row && stage!==previousStage?' · '+previousStage+' → '+stage:''))
   } else check(action==='state','Unknown operation.',400)
   return {data:{...await snapshot(q,me),invite}}
 }

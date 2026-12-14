@@ -37,7 +37,7 @@ Management can rename teams and service categories. The intake role follows the 
 
 ## Management coverage
 
-Open an unresolved incident in Overview and select **Assign incident** or **Reassign incident**. Choose the destination team and an active owner. Direct routing supersedes any outstanding handoff and preserves the status and deadline. Management cannot edit the work notes or close the case.
+Open an unresolved incident in Overview and select **Assign incident** or **Reassign incident**. Choose the destination team and an active owner. Direct routing supersedes any outstanding handoff and preserves the status and deadline. Management can open any company incident, edit its summary, priority, service and owner, append a response and change its status. Pending and Resolved require an owner and a note when entering the status. Cancel or complete any pending handoff before resolving. Select **Reopen incident** to save edits and return a resolved case to Open. A former owner who has left the team is cleared on reopening. Previous responses and resolutions stay in the case history.
 
 If the destination has no active lead, management reviews incoming handoffs in Overview and staffing decisions in Management. These vacancy checks apply to staffing and handoffs only. Management can always review other users’ incident requests.
 

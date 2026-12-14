@@ -343,7 +343,7 @@ test('company can vacate leadership, move a lead and explicitly replace a destin
   assert.equal((await state(one)).me.lead,false)
   assert.equal((await state(one)).me.team,'Operations')
 })
-test('management assigns and reassigns without work edits or cross-company access',async()=>{
+test('management assigns and reassigns with stale update and company isolation checks',async()=>{
   const payload={...ticket,summary:'Assign by company',service:'Billing',owner:'Unassigned',team:'Support',stage:'Open'}
   const item=(await call('ticket',payload,care)).tickets.find(t=>t.summary===payload.summary)
   const assign={id:item.id,version:item.version,team:'Operations',username:'senior'}
@@ -357,7 +357,7 @@ test('management assigns and reassigns without work edits or cross-company acces
   await call('assignIncident',assign,manager,409)
   const updated=await call('assignIncident',{...assign,version:assigned.version,username:'operator'},manager)
   assert.equal(updated.tickets.find(t=>t.id===item.id).owner,'operator (@operator)')
-  await call('ticket',{...assigned,note:'Change'},manager,403)
+  await call('ticket',{...assigned,note:'Stale change'},manager,409)
   const resolved=updated.tickets.find(t=>t.closed)
   await call('assignIncident',{...assign,id:resolved.id,version:resolved.version},manager,409)
 })
@@ -369,7 +369,7 @@ test('company creates and reviews incidents alongside an active intake lead',asy
   const direct=(await call('ticket',body,manager)).tickets.find(t=>t.summary===body.summary)
   assert.equal(direct.reporter,'Updated (@director)')
   assert.equal(direct.customer.email,body.customerEmail)
-  await call('ticket',{...direct,note:'Change'},manager,403)
+  await call('ticket',{...direct,note:'Company response'},manager)
   await call('ticket',{...body,owner:'Care (@care)'},manager,403)
   const submitter=(await call('login',{username:'operator',password})).cookie
   const submit=async summary=>(await call('request',{...body,summary,details:'Customer concern'},submitter)).requests.find(r=>r.summary===summary).id
@@ -386,6 +386,38 @@ test('company creates and reviews incidents alongside an active intake lead',asy
   assert.equal(declined.requests.find(r=>r.id===reject.requestId).status,'Declined')
   assert.ok(!declined.tickets.some(t=>t.requestId===reject.requestId))
   await call('approve',{...approve,...reject},care,409)
+})
+test('company can edit another reporter’s case, respond, pause, resolve and reopen',async()=>{
+  const body={...ticket,summary:'Lifecycle test',service:'Billing',team:'Operations',owner:'operator (@operator)'}
+  const initial=(await call('ticket',body,care)).tickets.find(t=>t.summary===body.summary)
+  const update=async (t,patch)=>(await call('ticket',{...t,...patch},manager)).tickets.find(x=>x.id===initial.id)
+  await call('ticket',{...initial,note:'Not allowed'},admin,403)
+  await call('ticket',{...initial,note:'Not allowed'},other,404)
+  const edited=await update(initial,{summary:'Corrected details',level:'Medium',service:'Identity',note:'Checked account'})
+  assert.equal(edited.summary,'Corrected details')
+  assert.equal(edited.level,'Medium')
+  assert.equal(edited.service,'Identity')
+  assert.equal(edited.responses[0].actor,'Updated (@director)')
+  assert.equal(edited.reporter,initial.reporter)
+  await call('ticket',{...edited,stage:'Pending',note:''},manager,400)
+  const waiting=await update(edited,{stage:'Pending',note:'Awaiting customer reply'})
+  assert.equal(waiting.stage,'Pending')
+  await call('ticket',{...waiting,stage:'Resolved',note:''},manager,400)
+  const done=await update(waiting,{stage:'Resolved',note:'Customer confirmed access'})
+  assert.ok(done.closed)
+  assert.equal(done.resolvedBy,'Updated (@director)')
+  const replied=await update(done,{note:'Called customer'})
+  assert.equal(replied.closed,done.closed)
+  assert.equal(replied.resolution,done.resolution)
+  const opened=await update(replied,{stage:'Open',note:'Issue returned'})
+  assert.equal(opened.closed,null)
+  assert.equal(opened.created,initial.created)
+  assert.equal(opened.owner,initial.owner)
+  assert.equal(opened.resolution,undefined)
+  assert.match(opened.history[0],/Reopened/)
+  assert.ok(opened.history.some(line=>line.includes(done.resolution)))
+  assert.equal(opened.responses[0].text,'Issue returned')
+  assert.ok((await call('inbox',{},care)).alerts.some(a=>a.target===opened.id&&a.message.includes('Open')))
 })
 test('vacant lead coverage handles old and new handoffs and staffing until a lead returns',async()=>{
   const state=async user=>call('state',{},user)

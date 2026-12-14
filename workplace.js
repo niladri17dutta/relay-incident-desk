@@ -58,7 +58,7 @@ function applyState(data){
   $('scope').hidden=false
   setText('identity',data.client.name+' · '+data.me.display)
   setText('account','Edit Profile')
-  setText('scopeText',admin?data.client.name+' management · Create and assign incidents here or review submissions in Requests':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
+  setText('scopeText',admin?data.client.name+' management · Open any incident to edit, respond, resolve or reopen':data.me.care?data.me.team+' · Customer cases and requests':data.me.lead?data.me.team+' lead · Team and personal tickets':(data.me.team||'Member')+' · Personal tickets')
   setText('mode','Private workplace · Synced '+new Date().toLocaleTimeString())
   setText('warning','')
   if(first){
@@ -85,9 +85,9 @@ function prepareEditor(ticket){
   $('customerIntake').replaceChildren()
   if(intake) customerFields($('customerIntake'))
   if(ticket?.customer) $('customerIntake').append(customerInfo(ticket.customer),contactHistory(ticket))
-  const manages=intake||(me.lead && me.team===team)
-  const readonly=(admin && !!ticket) || (ticket && !manages && ticket.owner!==accountName(me) && ticket.reporter!==accountName(me))
-  const notesOnly=(admin && !!ticket) || !manages && ticket && ticket.owner!==accountName(me)
+  const manages=admin||intake||(me.lead && me.team===team)
+  const readonly=!!(ticket && !manages && ticket.owner!==accountName(me) && ticket.reporter!==accountName(me))
+  const notesOnly=!manages && ticket && ticket.owner!==accountName(me)
   fields.team.replaceChildren()
   if(!intake) fields.team.add(new Option('No team',''))
   options(fields.team,workplace.teams)
@@ -107,7 +107,7 @@ function prepareEditor(ticket){
   populate()
   fields.owner.disabled=!manages && !!ticket
   for(const name of ['summary','service','stage','level']) fields[name].disabled=!!notesOnly
-  setText('reporter',ticket?'Reported by '+ticket.reporter+(admin && !ticket.closed?' · Management can change ownership':readonly?' · Read only':notesOnly?' · You can add work notes.':''):'')
+  setText('reporter',ticket?'Reported by '+ticket.reporter+(admin?' · Edit details, add a response or change the status':readonly?' · Read only':notesOnly?' · You can add work notes.':''):'')
 }
 async function submitTicket(data){
   const button=form.querySelector('.primary')
@@ -755,6 +755,15 @@ function renderCaseActions(t){
   if(t.handoff) root.append(node('p','Awaiting review by '+t.handoff.to+' or management · '+t.handoff.reason))
   if(!t.closed && me.role==='company'){
     root.append(assignmentButton(t))
+    if(t.handoff) root.append(action('Cancel handoff',()=>operation('Cancel handoff',t.id+' · Cancel the handoff before resolving this incident. Save other changes first.','cancelHandoff',payload)))
+  }
+  if(t.closed && me.role==='company'){
+    root.append(action('Reopen incident',()=>{
+      fields.stage.value='Open'
+      updateDue()
+      form.requestSubmit()
+    }))
+    root.append(node('small','Reopening saves your edits, keeps the original creation time and withdraws any published guide. If the owner has left the team, the case returns to its queue.'))
   }
   if(t.closed && lead){
     root.append(action('Publish resolution guide',()=>operation('Publish for this company','Remove personal details. All staff in this company can search this guide.','publishGuide',payload,[['title','Anonymized complaint'],['reason','Steps that resolved it','textarea']],'Publish guide')))
