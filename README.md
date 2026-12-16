@@ -12,7 +12,7 @@ Company management and Customer Care share the review queue, regardless of lead 
 
 ## Customer cases and notifications
 
-Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. The Customers tab groups accessible cases by normalized email address. Shared email addresses therefore appear together. Customer Care and company managers can see customer cases across teams. Other users see only the cases in their existing scope.
+Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. Company management can add, edit, delete and restore standalone profiles under Customers. Select a directory customer on a new support case. Incident history includes linked cases, activity, resolutions, interactions and recycled incidents. Profile edits retain original case contact details. Initial matching uses normalized name, email and company. Other staff see only accessible cases grouped by email. Customer Care and company managers can see customer cases across teams. Other users see only the cases in their existing scope.
 
 Use **Log contact** to record a conversation, schedule a follow-up, mark a case as waiting for the customer or confirm resolution. Follow-up due uses the latest interaction date and the viewer's calendar day. No outbound message is sent. Keep passwords and payment details out of notes.
 

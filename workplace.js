@@ -402,10 +402,30 @@ function customerFields(parent){
   const company=labeledControl(group,'input','company','Company (optional)')
   company.maxLength=100
   const channel=labeledControl(group,'select','channel','Reported via',contactChannels)
+  if(workplace.me.role==='company'){
+    const profiles=(workplace.customers||[]).filter(c=>!c.deleted)
+    const picker=labeledControl(group,'select','customerId','Directory customer')
+    picker.add(new Option('Enter new details',''))
+    for(const c of profiles) picker.add(new Option(c.name+' · '+c.email+' · '+c.company,c.id))
+    group.prepend(picker.parentElement)
+    const version=node('input')
+    version.type='hidden'
+    version.name='profileVersion'
+    group.append(version)
+    picker.onchange=()=>{
+      const c=profiles.find(c=>c.id===picker.value)
+      version.value=c?.version||''
+      name.value=c?.name||''
+      email.value=c?.email||''
+      company.value=c?.company||''
+      for(const field of [name,email,company]) field.readOnly=!!c
+      if(c) channel.value=c.channel
+    }
+  }
   name.required=email.required=true
   toggle.onchange=()=>{
     group.hidden=!toggle.checked
-    for(const control of [name,email,company,channel]) control.disabled=group.hidden
+    for(const control of group.querySelectorAll('input,select')) control.disabled=group.hidden
   }
   toggle.onchange()
   box.append(label,group)
@@ -490,12 +510,67 @@ function renderBin(){
     list.append(row)
   }
 }
+let archivedCustomers=false
+function customerProfile(c){
+  operation(c?'Edit customer':'Add customer','Directory changes preserve the original details on existing incidents.',c?'updateProfile':'createProfile',c?{id:c.id,version:c.version}:{},[
+    ['customerName','Full name','input',null,c?.name],
+    ['customerEmail','Email','input',null,c?.email],
+    ['company','Company (optional)','input',null,c?.company],
+    ['channel','Preferred channel','select',contactChannels,c?.channel]
+  ],'Save customer')
+}
+function renderDirectory(query,filter,due){
+  const root=$('clients')
+  const customers=workplace.customers||[]
+  const bar=node('div','','ops')
+  bar.append(action('Add customer',()=>customerProfile()),action(archivedCustomers?'Active customers':'Deleted customers · '+customers.filter(c=>c.deleted).length,()=>{
+    archivedCustomers=!archivedCustomers
+    $('findClient').value=''
+    $('clientFilter').selectedIndex=0
+    renderCustomers()
+  }))
+  root.replaceChildren(bar)
+  const records=[...tickets,...workplace.bin,...workplace.requests.filter(r=>!r.ticketId)].sort((a,b)=>b.created-a.created)
+  for(const c of [...customers].sort((a,b)=>b.created-a.created)){
+    if(!!c.deleted!==archivedCustomers) continue
+    const all=records.filter(t=>t.customer?.id===c.id)
+    if(![c.name,c.email,c.company,c.id,...all.map(t=>t.id+' '+t.summary)].join(' ').toLowerCase().includes(query)) continue
+    const live=all.filter(t=>!t.deleted)
+    if(filter!=='All cases'&&!live.some(t=>filter==='Open cases'?!t.closed&&(!t.status||t.status==='Pending'):filter==='Resolved'?t.closed:filter==='Follow-up due'?due(t):t.contacts?.[0]?.outcome===filter)) continue
+    const panel=card(c.name,node('small',[c.email,c.company,c.channel,c.id].filter(Boolean).join(' · ')))
+    const ops=node('div','','ops')
+    const key={id:c.id,version:c.version}
+    if(c.deleted) ops.append(action('Restore customer',()=>operation('Restore customer?',c.name,'restoreProfile',key,[],'Restore')))
+    else ops.append(action('Edit customer',()=>customerProfile(c)),action('Delete customer',()=>operation('Delete customer?',c.name+' will move to Deleted customers. Linked incidents and their historical contact details remain available.','deleteProfile',key,[],'Delete customer')))
+    const history=node('details')
+    history.append(node('summary','Incident history · '+all.filter(t=>!t.status).length+' incidents · '+all.filter(t=>t.status).length+' requests'))
+    if(!all.length) history.append(node('p','No incidents or requests yet.'))
+    for(const t of all){
+      const line=node('article','','caseRow')
+      line.append(node('b',t.id+' · '+t.summary),node('small',[t.deleted?'Recycle bin':'',t.stage||t.status,t.team,t.owner,new Date(t.created).toLocaleString()].filter(Boolean).join(' · ')))
+      if(t.status) line.append(node('p',t.details),action('View request',()=>{show(5);$('request-'+t.id)?.scrollIntoView()}))
+      else{
+        if(t.resolution) line.append(node('p',t.resolution))
+        const timeline=node('details')
+        timeline.append(node('summary','Full activity · '+t.history.length),...t.history.map(h=>node('p',h)))
+        line.append(timeline,contactHistory(t))
+        if(!t.deleted) line.append(action('Open incident',()=>openTicket(t)))
+      }
+      if(!t.deleted) line.append(action('Edit case contact',()=>editCustomer(t)))
+      history.append(line)
+    }
+    panel.append(ops,history)
+    root.append(panel)
+  }
+  if(root.children.length===1) root.append(card('No matching customers',node('p','Add a customer without opening an incident, or check your search and filters.')))
+}
 function renderCustomers(){
   const {me,requests}=workplace
   const query=$('findClient').value.toLowerCase().trim()
   const filter=$('clientFilter').value
   const now=new Date()
   const today=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
+  if(me.role==='company') return renderDirectory(query,filter,t=>!!t.contacts?.[0]?.due && t.contacts[0].due<=today)
   const groups=new Map()
   const cases=[...tickets,...requests.filter(r=>!r.ticketId || !tickets.some(t=>t.id===r.ticketId))]
     .filter(t=>t.customer).sort((a,b)=>b.created-a.created)
@@ -594,6 +669,11 @@ function operation(title,description,operationName,payload={},controls=[],button
       const data=await api(operationName,values)
       box.close()
       if(dialog.open) dialog.close()
+      if(['createProfile','updateProfile','restoreProfile'].includes(operationName)){
+        archivedCustomers=false
+        $('findClient').value=''
+        $('clientFilter').selectedIndex=0
+      }
       if(operationName==='editCustomer' && view===6) $('findClient').value=''
       applyState(data)
       if(operationName==='restoreIncident'){show(0);clearFilters()}

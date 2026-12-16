@@ -107,6 +107,77 @@ function customerFrom(input){
   check(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && channels.includes(channel),'Provide customer name, a valid email and contact channel.',400)
   return {name,email,company,channel}
 }
+// Retain case contact snapshots independently from the current directory profile.
+const identityKey=c=>JSON.stringify([c.email,c.name,c.company||''].map(s=>s.trim().toLowerCase()))
+async function directory(q){
+  return (await q('SELECT body FROM relay_customers')).map(r=>JSON.parse(r.body))
+}
+async function addProfile(q,contact){
+  const record={...contact,id:'CUS-'+token().slice(0,16),version:1,created:Date.now()}
+  await q('INSERT INTO relay_customers VALUES (?,?)',record.id,JSON.stringify(record))
+  return record
+}
+async function ensureDirectory(q){
+  if(q.settings.directoryReady) return
+  await q('CREATE TABLE IF NOT EXISTS relay_customers (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+  const profiles=await directory(q)
+  for(const table of ['relay_cases','relay_requests']){
+    for(const row of await q('SELECT id,body FROM '+table)){
+      const item=JSON.parse(row.body)
+      if(!item.customer||item.customer.id) continue
+      const key=identityKey(item.customer)
+      let match=profiles.find(c=>identityKey(c)===key)
+      if(!match){
+        match=await addProfile(q,item.customer)
+        profiles.push(match)
+      }
+      item.customer.id=match.id
+      await q('UPDATE '+table+' SET body=? WHERE id=?',JSON.stringify(item),row.id)
+    }
+  }
+  q.settings.directoryReady=true
+  await saveSettings(q)
+}
+async function intakeCustomer(q,input,manager){
+  if(input.customerId){
+    check(manager)
+    const c=(await directory(q)).find(c=>c.id===input.customerId&&!c.deleted)
+    check(c && Number(input.profileVersion)===c.version,'Customer changed. Refresh and select the customer again.',409)
+    const channel=clean(input.channel,20)||c.channel
+    check(channels.includes(channel),'Select a contact channel.',400)
+    return {id:c.id,name:c.name,email:c.email,company:c.company,channel}
+  }
+  const contact=customerFrom(input)
+  if(!contact) return null
+  const key=identityKey(contact)
+  const existing=(await directory(q)).find(c=>!c.deleted && identityKey(c)===key)
+  const record=existing||await addProfile(q,contact)
+  return {...contact,id:record.id}
+}
+async function manageCustomer(q,input,me,log){
+  const {action}=input
+  const all=await directory(q)
+  let c=all.find(c=>c.id===input.id)
+  if(action!=='createProfile'){
+    check(c,'Customer unavailable.',404)
+    check(c.version===input.version && !!c.deleted===(action==='restoreProfile'),'Customer changed. Refresh first.',409)
+  }
+  if(action==='deleteProfile') c.deleted={at:Date.now(),by:label(me)}
+  else {
+    const contact=action==='restoreProfile'?c:customerFrom(input)
+    check(contact && (input.company==null || typeof input.company==='string' && input.company.length<=100),'Enter valid customer details.',400)
+    check(!all.some(p=>!p.deleted && (action==='createProfile'||p.id!==c.id) && identityKey(p)===identityKey(contact)),'A customer with this name, email and company already exists.',409)
+    if(action==='createProfile') c=await addProfile(q,contact)
+    else if(action==='restoreProfile') delete c.deleted
+    else Object.assign(c,contact)
+  }
+  if(action!=='createProfile'){
+    c.version++
+    await q('UPDATE relay_customers SET body=? WHERE id=?',JSON.stringify(c),c.id)
+  }
+  const verb={createProfile:'Created',updateProfile:'Edited',deleteProfile:'Deleted',restoreProfile:'Restored'}[action]
+  await log(me,verb+' customer · '+c.id)
+}
 async function inbox(q,id){
   return q('SELECT id,created,target,message,seen FROM relay_alerts WHERE recipient=? ORDER BY seen,created DESC,id DESC LIMIT 100',id)
 }
@@ -355,13 +426,14 @@ async function personnel(q,me,input,notify,log){
 
 async function snapshot(q,me){
   if(me.role==='admin') return platformView(q,me)
+  await ensureDirectory(q)
   const admin=me.role==='company'
   const mine=await membership(q,me.id)
   const teams=(await q('SELECT name FROM relay_teams ORDER BY name')).map(t=>t.name)
   const raw=admin||mine.lead||isCare(mine)?await q('SELECT * FROM relay_cases'):
     await q('SELECT * FROM relay_cases WHERE reporter=? OR assignee=?',me.id,me.id)
   const removed=raw.filter(r=>JSON.parse(r.body).deleted)
-  const bin=admin?removed.map(r=>JSON.parse(r.body)).map(({id,version,summary,stage,team,deleted})=>({id,version,summary,stage,team,deleted})).sort((a,b)=>b.deleted.at-a.deleted.at):[]
+  const bin=admin?removed.map(r=>JSON.parse(r.body)).sort((a,b)=>b.deleted.at-a.deleted.at):[]
   const rows=raw.filter(r=>!JSON.parse(r.body).deleted)
   const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
     (mine.lead && JSON.parse(r.body).team===mine.team)||(isCare(mine)&&JSON.parse(r.body).customer)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
@@ -378,7 +450,7 @@ async function snapshot(q,me){
   const proposals=(admin||mine.lead)?(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body)).filter(d=>admin||d.team===mine.team||d.author===me.id).sort((a,b)=>b.created-a.created):[]
   const incoming=admin||mine.lead?rows.map(r=>JSON.parse(r.body)).filter(t=>t.handoff&&(admin?vacant.includes(t.handoff.to):t.handoff.to===mine.team)).map(t=>({id:t.id,team:t.team,summary:t.summary,version:t.version,handoff:t.handoff})):[]
   const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body)).filter(g=>!g.deleted)
-  return {bin,vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
+  return {customers:admin?await directory(q):[],bin,vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
 }
 
 async function dispatch(root,input,session,ip,bootstrap){
@@ -477,8 +549,12 @@ async function dispatch(root,input,session,ip,bootstrap){
     }
     return {data:{alerts:await inbox(q,me.id),user:me.id}}
   }
+  if(me.role!=='admin') await ensureDirectory(q)
   let invite
-  if(['renameTeam','renameService'].includes(action)){
+  if(['createProfile','updateProfile','deleteProfile','restoreProfile'].includes(action)){
+    check(admin)
+    await manageCustomer(q,input,me,log)
+  } else if(['renameTeam','renameService'].includes(action)){
     check(admin)
     await renameCategory(q,input,log,me)
   } else if(['hire','newLead','addDirect','removeDirect','demoteDirect','moveLead','leadDirect','transferDirect','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
@@ -516,6 +592,7 @@ async function dispatch(root,input,session,ip,bootstrap){
       check(record,'Request unavailable.',404)
       const r=JSON.parse(record.body)
       check(!r.ticketId && r.customer && (r.customerVersion||0)===input.version,'Customer record changed. Refresh first.',409)
+      customer.id=r.customer.id
       r.customer=customer
       r.customerVersion=input.version+1
       await q('UPDATE relay_requests SET body=? WHERE id=?',JSON.stringify(r),id)
@@ -529,6 +606,8 @@ async function dispatch(root,input,session,ip,bootstrap){
     let message
     if(editing){
       message=t.customer?'Edited customer details':'Added customer details'
+      if(t.customer?.id) customer.id=t.customer.id
+      else customer.id=(await intakeCustomer(q,input,admin)).id
       t.customer=customer
     }else if(restoring){
       delete t.deleted
@@ -673,7 +752,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     const {service,level}=input
     check(summary && details && validCategory(await categories(q),service,level),'Enter a summary, impact, service and priority.',400)
     const request={id:'REQ-'+token().slice(0,10).toUpperCase(),created:now,requester:label(me),
-      summary,details,service,level,customer:customerFrom(input),status:'Pending',team:mine.team}
+      summary,details,service,level,customer:await intakeCustomer(q,input,admin),status:'Pending',team:mine.team}
     await q('INSERT INTO relay_requests VALUES (?,?,?)',request.id,me.id,JSON.stringify(request))
     const reviewers=await careIds()
     reviewers.push(await managerId())
@@ -750,7 +829,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     check(!error,error,400)
     const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:request?.requester||label(me)}
     if(!row) check(team,'Choose a receiving team.',400)
-    if(!row) ticket.customer=request?request.customer||null:customerFrom(input)
+    if(!row) ticket.customer=request?request.customer||null:await intakeCustomer(q,input,admin)
     const previousTeam=ticket.team
     const previousStage=ticket.stage
     const changed=Object.keys(values).filter(k=>ticket[k]!==values[k]).map(k=>k+' → '+values[k])
