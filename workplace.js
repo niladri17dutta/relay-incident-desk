@@ -778,7 +778,7 @@ function renderTeam(){
     root.append(config)
   }
   if(manager||me.lead){
-    const approval=card('Staff approvals',node('p',manager?'Use Propose member for a reviewed invitation. Direct transfers and promotions take effect immediately. Only requested transfers need lead approval. Review hires and promotions proposed by leads here.':'Propose new hires and promotions for management review. Approve or decline incoming team members here.'))
+    const approval=card('Staff approvals',node('p',manager?'Use Propose member for a reviewed invitation. Direct transfers and promotions take effect immediately. Only requested transfers need lead approval. Review hires and promotions proposed by leads here.':'Use the team directory below to add or remove members directly. For company review, submit a proposal instead.'))
     const choices=active.filter(p=>p.lead).map(p=>p.team)
     if(!manager||choices.length) approval.append(action('Propose member',()=>operation('Member onboarding',manager?'The receiving lead must approve before an account is created.':'Company management must approve before an account is created.','hire',{},[...personInputs,...(manager?[['team','Team','select',choices]]:[])],'Submit proposal')))
     for(const d of waiting){
@@ -797,6 +797,7 @@ function renderTeam(){
     root.append(approval)
   }
   const roster=card(manager?'Company directory':me.team+' team')
+  if(me.lead) roster.append(action('Add member directly',()=>operation('Add team member','Invite a member to '+me.team+' immediately without company approval. Share the one-time activation code privately.','addDirect',{team:me.team},personInputs,'Issue invitation')))
   if(manager||me.lead) roster.append(node('p','Counts reflect visible cases, current open assignments, recorded responses and resolutions. They do not measure time worked.'))
   for(const p of group){
     const row=node('div','','person')
@@ -847,7 +848,7 @@ function renderTeam(){
           action('Propose removal',()=>operation('Remove '+p.display,'Approval will end access and return open work to the team.','removeMember',{username:p.username},[['reason','Reason','textarea']])))
       }
     }
-    if(manager) ops.append(action('Remove directly',()=>operation('Remove '+who+'?', 'Access ends immediately. Open assignments return to '+p.team+'.'+(p.lead?' This team will need a new lead.':''),'removeDirect',{username:p.username,personId:p.id},[],'Remove now')))
+    if(manager||(me.lead&&!p.lead&&me.team===p.team)) ops.append(action('Remove directly',()=>operation('Remove '+who+'?', 'Access ends immediately. Open assignments return to '+p.team+'.'+(p.lead?' This team will need a new lead.':''),'removeDirect',{username:p.username,personId:p.id},[],'Remove now')))
     row.append(ops)
     roster.append(row)
   }

@@ -230,7 +230,7 @@ test('logout invalidates the server session',async()=>{
 })
 test('direct member invitation, profile updates and deactivation',async()=>{
   const newPerson={username:'agent2',display:'Second',team:'Backend'}
-  await call('addDirect',newPerson,lead,403)
+  await call('addDirect',newPerson,care,403)
   const session=await activate(await call('addDirect',newPerson,manager))
   const item=(await call('ticket',{...ticket,team:'Backend',owner:'Second (@agent2)'},care)).tickets.find(t=>t.owner==='Second (@agent2)')
   const details={display:'New Name',username:'newagent',current:password,role:'admin'}
@@ -245,7 +245,7 @@ test('direct member invitation, profile updates and deactivation',async()=>{
   await call('state',{},login,401)
   await call('login',{username:'newagent',password:replacement})
   const target={personId:profile.me.id,username:'newagent'}
-  await call('removeDirect',target,lead,403)
+  await call('removeDirect',target,session,403)
   const result=await call('removeDirect',target,manager)
   assert.equal(result.tickets.find(t=>t.id===item.id).owner,'Unassigned')
   await call('state',{},session,401)
@@ -618,6 +618,29 @@ test('lead can manage own members directly but cannot restore across teams or as
   assert.equal(back.me.team,restore.team)
   assert.equal(back.me.id,target.personId)
   assert.equal(back.me.lead,false)
+})
+test('lead invites and removes only their own members without approval',async()=>{
+  await store(q=>q('DELETE FROM relay_attempts'))
+  const boss=await call('login',{username:'supervisor',password})
+  const outsider=await call('login',{username:'outsider',password})
+  const data={username:'directstaff',display:'Direct Staff',team:boss.me.team,lead:true}
+  await call('newLead',data,boss.cookie,403)
+  await call('addDirect',data,outsider.cookie,403)
+  const issued=await call('addDirect',data,boss.cookie)
+  assert.equal(issued.proposals.length,boss.proposals.length)
+  const staff=await activate(issued)
+  const {me}=await call('state',{},staff)
+  assert.equal(me.team,boss.me.team)
+  assert.equal(me.lead,false)
+  const target={personId:me.id,username:me.username}
+  await call('removeDirect',target,outsider.cookie,403)
+  await call('removeDirect',{personId:boss.me.id,username:boss.me.username},boss.cookie,403)
+  const removed=await call('removeDirect',target,boss.cookie)
+  assert.equal(removed.proposals.length,boss.proposals.length)
+  assert.ok(removed.people.some(p=>p.id===me.id&&p.status==='removed'))
+  await call('state',{},staff,401)
+  await call('login',{username:me.username,password},'',401)
+  await activate(await call('restoreUser',{...target,team:me.team,position:'Member'},boss.cookie))
 })
 test('platform changes company identity while preserving workspace',async()=>{
   const data={originalName:'Other',clientCode:'OTHER',name:'Transit',newCode:'RAIL'}

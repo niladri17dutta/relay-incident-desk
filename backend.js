@@ -379,7 +379,7 @@ async function personnel(q,me,input,notify,log){
     return secret
   }
   if(action==='removeDirect'){
-    check(company)
+    check(company||(existing&&!existing.lead&&existing.team===mine.team))
     check(person && person.id===input.personId,'Account changed. Refresh first.',409)
     await release(person.id,existing.team)
     if(!existing.lead) await q('INSERT INTO relay_former_members VALUES (?,?)',person.id,existing.team)
@@ -390,7 +390,7 @@ async function personnel(q,me,input,notify,log){
       const d=JSON.parse(row.body)
       if(d.status!=='Pending'||(d.author!==person.id&&d.subject!==person.id)) continue
       if(existing.lead && d.author===person.id && d.team===existing.team) continue
-      Object.assign(d,{status:'Declined',reviewed:Date.now(),reviewer:label(me),reason:'Account removed by management'})
+      Object.assign(d,{status:'Declined',reviewed:Date.now(),reviewer:label(me),reason:'Account removed by '+label(me)})
       await q('UPDATE relay_staffing SET body=? WHERE id=?',JSON.stringify(d),d.id)
     }
     await log(me,'Direct removal · '+label(person)+' · '+existing.team)
@@ -467,7 +467,7 @@ async function personnel(q,me,input,notify,log){
     check(/^[a-z][a-z0-9._-]{2,31}$/.test(username)&&!['company','admin'].includes(username)&&display,'Provide a full name and a valid username.',400)
     check(!(await q('SELECT id FROM relay_people WHERE username=?',username)).length,'Username reserved.',409)
     if(action==='newLead'||action==='addDirect'){
-      check(company)
+      check(company||(action==='addDirect'&&(!team||team===mine.team)))
       const pending=(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body))
       check(!pending.some(d=>d.status==='Pending'&&d.username===username),'Username has a pending proposal.',409)
       if(action==='addDirect') return enroll(d,false)
