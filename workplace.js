@@ -811,7 +811,14 @@ function renderTeam(){
     }
     row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':'orange')))
     const ops=node('div','','ops')
-    if((manager && p.lead)||(me.lead && !p.lead && me.team===p.team)){
+    if(manager){
+      const suspended=p.status==='suspended'
+      const label=suspended?'Reactivate user':'Suspend user'
+      const detail=suspended?'Existing passwords will work again. Accounts awaiting setup receive a new activation code.':'All sessions and activation codes will end. Open assignments return to the queue. Team membership and role are retained.'
+      ops.append(action(label,()=>operation(label,who+' · '+detail,suspended?'reactivateUser':'suspendUser',
+        {personId:p.id,username:p.username,previous:p.status,from:p.team,lead:p.lead},[],label)))
+    }
+    if(p.status!=='suspended'&&((manager && p.lead)||(me.lead && !p.lead && me.team===p.team))){
       ops.append(action('Reset access',()=>operation('Reset access',who+' will be signed out and must set a new password with a one-time code.','reset',{username:p.username},[],'Issue reset code')))
     }
     if(manager && p.lead && p.status==='active'){
@@ -846,6 +853,17 @@ function renderTeam(){
   }
   root.append(roster)
   if(manager){
+    const removed=people.filter(p=>p.role==='member'&&p.status==='removed')
+    if(removed.length){
+      const archive=card('Removed users',node('p','Restore the same account and history with a new activation code. Choose a team and role.'))
+      for(const p of removed){
+        const row=node('div','','person')
+        row.append(node('b',accountName(p)),action('Restore user',()=>operation('Restore user',accountName(p)+' will need to set a new password. Only teams without a lead can accept a restored lead.',
+          'restoreUser',{username:p.username,personId:p.id},[['team','Team','select',teams],['position','Role','select',['Member','Team lead']]],'Restore and issue code')))
+        archive.append(row)
+      }
+      root.append(archive)
+    }
     const audit=card('Company activity · latest 200 events')
     for(const event of events) audit.append(node('p',new Date(Number(event.at_ms)).toLocaleString()+' · '+event.actor+' · '+event.message))
     root.append(audit)

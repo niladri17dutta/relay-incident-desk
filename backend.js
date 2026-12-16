@@ -279,16 +279,16 @@ async function personnel(q,me,input,notify,log){
     await log(me,'Invited '+data.username+' · '+data.team+' · '+data.title)
     return secret
   }
-  async function release(id,from){
+  async function release(id,from,reason='Owner left '){
     for(const row of await q('SELECT body FROM relay_cases WHERE assignee=?',id)){
       const t=JSON.parse(row.body)
       if(t.closed||t.deleted) continue
       t.owner='Unassigned'
       t.stage='Open'
       t.version++
-      t.history.unshift(new Date().toISOString()+' · '+label(me)+'\nOwner left '+from+'. Returned to queue.')
+      t.history.unshift(new Date().toISOString()+' · '+label(me)+'\n'+reason+from+'. Returned to queue.')
       await q('UPDATE relay_cases SET assignee=NULL,body=? WHERE id=?',JSON.stringify(t),t.id)
-      await notify([await leader(t.team)],t.id,'Incident returned to queue')
+      await notify([existing?.lead&&id===person?.id?manager:await leader(t.team)],t.id,'Incident returned to queue')
     }
   }
   if(['leadDirect','transferDirect','demoteDirect','moveLead'].includes(action)){
@@ -339,6 +339,39 @@ async function personnel(q,me,input,notify,log){
     await log(me,'Direct action · '+message)
     return
   }
+  if(action==='restoreUser'){
+    check(company)
+    const [removed]=await q("SELECT * FROM relay_people WHERE id=? AND username=? AND role='member' AND status='removed'",input.personId,username)
+    check(removed,'Removed account unavailable. Refresh first.',409)
+    check((await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Choose an existing team.',400)
+    check(['Member','Team lead'].includes(input.position),'Choose a role.',400)
+    const lead=input.position==='Team lead'
+    if(lead) check(!await leader(team),'This team already has a lead. Choose Member or another team.',409)
+    await q('INSERT INTO relay_roster VALUES (?,?,?)',removed.id,team,lead?1:0)
+    await q('INSERT INTO relay_titles VALUES (?,?) ON CONFLICT(person) DO UPDATE SET title=excluded.title',removed.id,input.position)
+    const secret=token()
+    await resetAccess(q,removed.id,secret)
+    await log(me,'Restored '+label(removed)+' · '+team+' · '+input.position+' · awaiting activation')
+    return secret
+  }
+  if(action==='suspendUser'||action==='reactivateUser'){
+    check(company)
+    check(person&&person.id===input.personId&&person.status===input.previous&&existing.team===input.from&&existing.lead===input.lead,'Account changed. Refresh first.',409)
+    if(action==='suspendUser'){
+      check(['active','pending'].includes(person.status),'Account cannot be suspended.',409)
+      await q('DELETE FROM relay_sessions WHERE person=?',person.id)
+      await q("UPDATE relay_people SET status='suspended',invitation=NULL,expires=NULL WHERE id=?",person.id)
+      await release(person.id,existing.team,'Access suspended in ')
+      await log(me,'Suspended '+label(person)+' · '+existing.team)
+      return
+    }
+    check(person.status==='suspended','Account is not suspended.',409)
+    const secret=person.password_hash?undefined:token()
+    if(secret) await resetAccess(q,person.id,secret)
+    else await q("UPDATE relay_people SET status='active' WHERE id=?",person.id)
+    await log(me,'Reactivated '+label(person)+' · '+existing.team+(secret?' · awaiting activation':''))
+    return secret
+  }
   if(action==='removeDirect'){
     check(company)
     check(person && person.id===input.personId,'Account changed. Refresh first.',409)
@@ -357,7 +390,7 @@ async function personnel(q,me,input,notify,log){
     return
   }
   if(action==='reset'){
-    check(person && (company?existing.lead:(!existing.lead && existing.team===mine.team)),'Only the direct manager can reset access.')
+    check(person && person.status!=='suspended' && (company?existing.lead:(!existing.lead && existing.team===mine.team)),'Only the direct manager can reset access.')
     const secret=token()
     await resetAccess(q,person.id,secret)
     await log(me,'Reset access for '+label(person))
@@ -596,7 +629,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   } else if(['renameTeam','renameService'].includes(action)){
     check(admin)
     await renameCategory(q,input,log,me)
-  } else if(['hire','newLead','addDirect','removeDirect','demoteDirect','moveLead','leadDirect','transferDirect','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
+  } else if(['hire','newLead','addDirect','suspendUser','reactivateUser','restoreUser','removeDirect','demoteDirect','moveLead','leadDirect','transferDirect','transfer','promotion','removeMember','staffDecision','reset'].includes(action)){
     invite=await personnel(q,me,input,notify,log)
   } else if(action==='createService'){
     check(admin)

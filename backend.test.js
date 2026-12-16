@@ -544,6 +544,51 @@ test('care manages profiles and links cases across teams',async()=>{
   await call('ticket',{...input,profileVersion:profile.version},manager)
   assert.equal((await call('state',{},care)).tickets.filter(t=>t.customer?.id===c.id).length,2)
 })
+test('company suspends, reactivates and restores staff without reviving old sessions',async()=>{
+  const team='Recovery'
+  await call('createTeam',{team},manager)
+  const add=(username,lead=false)=>call(lead?'newLead':'addDirect',{team,username,display:username},manager)
+  const boss=await activate(await add('supervisor',true))
+  const staff=await activate(await add('worker'))
+  const pending=await add('trainee')
+  const view=await call('ticket',{...ticket,team,service:'Billing',owner:'worker (@worker)'},manager)
+  const assigned=view.tickets.find(t=>t.owner==='worker (@worker)')
+  assert.ok(assigned)
+  for(const [username,session] of [['worker',staff],['trainee',null],['supervisor',boss]]){
+    const p=view.people.find(p=>p.username===username)
+    const target={username,personId:p.id,previous:p.status,from:team,lead:p.lead}
+    await call('suspendUser',target,boss,403)
+    await call('suspendUser',target,other,409)
+    const suspended=await call('suspendUser',target,manager)
+    if(username==='worker') assert.equal(suspended.tickets.find(t=>t.id===assigned.id).owner,'Unassigned')
+    if(p.lead) assert.ok(suspended.vacant.includes(team))
+    await call('login',{username,password},'',401)
+    await call('reset',{username},p.lead?manager:boss,403)
+    if(session) await call('state',{},session,401)
+    else await call('activate',{code:pending.invite,password},'',401)
+    const active=await call('reactivateUser',{...target,previous:'suspended'},manager)
+    if(session) await call('state',{},session,401)
+    else await activate(active)
+    const back=await call('login',{username,password})
+    assert.equal(back.me.lead,p.lead)
+    assert.equal(back.me.team,team)
+    if(p.lead){
+      await call('removeDirect',target,manager)
+      const restored=await activate(await call('restoreUser',{...target,team,position:'Team lead'},manager))
+      assert.equal((await call('state',{},restored)).me.lead,true)
+      continue
+    }
+    await call('removeDirect',target,manager)
+    await call('restoreUser',{...target,team,position:'Team lead'},manager,409)
+    const restore={...target,team,position:'Member'}
+    await call('restoreUser',restore,boss,403)
+    const issued=await call('restoreUser',restore,manager)
+    await call('login',{username,password},'',401)
+    await call('restoreUser',restore,manager,409)
+    const fresh=await activate(issued)
+    assert.equal((await call('state',{},fresh)).me.id,p.id)
+  }
+})
 test('platform changes company identity while preserving workspace',async()=>{
   const data={originalName:'Other',clientCode:'OTHER',name:'Transit',newCode:'RAIL'}
   await call('editCompany',data,manager,403)
