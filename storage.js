@@ -20,9 +20,9 @@ const schema=[
 const registry=[
   'CREATE TABLE IF NOT EXISTS platform_settings (code TEXT PRIMARY KEY, body TEXT NOT NULL)',
   "INSERT INTO relay_teams SELECT 'Backend' WHERE NOT EXISTS (SELECT 1 FROM relay_teams) ON CONFLICT DO NOTHING",
-  ...['Frontend','Payments','Customer Care'].map(name=>"INSERT INTO relay_teams SELECT '"+name+"' WHERE NOT EXISTS (SELECT 1 FROM platform_settings WHERE code='ABC') AND NOT EXISTS (SELECT 1 FROM relay_teams WHERE lower(name)=lower('"+name+"')) ON CONFLICT DO NOTHING"),
   'CREATE TABLE IF NOT EXISTS platform_clients (code TEXT PRIMARY KEY, name TEXT NOT NULL, space TEXT UNIQUE NOT NULL)',
   "INSERT INTO platform_clients VALUES ('ABC','ABC','base') ON CONFLICT DO NOTHING",
+  ...['Frontend','Payments','Customer Care'].map(name=>"INSERT INTO relay_teams SELECT '"+name+"' WHERE NOT EXISTS (SELECT 1 FROM platform_settings s JOIN platform_clients c ON c.code=s.code WHERE c.space='base') AND NOT EXISTS (SELECT 1 FROM relay_teams WHERE lower(name)=lower('"+name+"')) ON CONFLICT DO NOTHING"),
   'CREATE TABLE IF NOT EXISTS platform_audit (id TEXT PRIMARY KEY, at_ms BIGINT NOT NULL, message TEXT NOT NULL)'
 ]
 // Only server-generated namespaces can select a client's tables. ABC retains the original tables.

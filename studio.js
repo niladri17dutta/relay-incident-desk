@@ -59,7 +59,7 @@ function overview(){
 }
 function corpus(){
   const guides=(workplace?.guides||[]).filter(g=>g.id!==editing?.id)
-  const samples=workplace?.client?.code==='ABC'?library.map(d=>({...d,service:workplace.serviceDefaults[['Payments','Identity','Network','Data platform','Workplace'].indexOf(d.service)]||d.service})):[]
+  const samples=workplace?.client?.base?library.map(d=>({...d,service:workplace.serviceDefaults[['Payments','Identity','Network','Data platform','Workplace'].indexOf(d.service)]||d.service})):[]
   return [...guides,...samples].concat(tickets.filter(t=>t.closed && t.id!==editing?.id && !guides.some(g=>g.id===t.id)).map(t=>({
     title:t.summary,keywords:'',service:t.service,id:t.id,
     steps:t.resolution || t.history[0].split('\n').slice(1).join(' ')
@@ -148,7 +148,7 @@ function analytics(){
     ['Mean time to resolution',closed.length?Math.round(average)+' min':'—'],
     ['Resolved within SLA',closed.length?percent(met/closed.length):'—'],
     ['Active cases without owner',active.filter(t=>t.owner==='Unassigned').length]
-  ]),grid,...(workplace.client.code==='ABC'?[benchmark()]:[]),card('Incident history · '+log.length+' events',...tickets.map(t=>{
+  ]),grid,...(workplace.client.base?[benchmark()]:[]),card('Incident history · '+log.length+' events',...tickets.map(t=>{
     const details=node('details')
     details.append(node('summary',t.id+' · '+t.summary),...t.history.map(item=>node('p',item)))
     return details

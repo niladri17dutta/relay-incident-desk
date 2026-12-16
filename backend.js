@@ -199,6 +199,19 @@ async function clientAccess(q,input){
   const code=clean(input.clientCode,20).toUpperCase()
   check(/^[A-Z][A-Z0-9-]{1,19}$/.test(code)&&code!=='PLATFORM','Use a unique company code of 2–20 characters.',400)
   let [client]=await q.root('SELECT * FROM platform_clients WHERE code=?',code)
+  if(input.action==='editCompany'){
+    const name=clean(input.name,80),next=clean(input.newCode,20).toUpperCase()
+    check(client&&client.name===input.originalName,'Company changed. Refresh first.',409)
+    check(name&&/^[A-Z][A-Z0-9-]{1,19}$/.test(next)&&next!=='PLATFORM','Enter a name and valid company code.',400)
+    if(next!==code){
+      check(!(await q.root('SELECT code FROM platform_clients WHERE code=?',next)).length,'Company code already in use.',409)
+      await scoped(q.root,client)("DELETE FROM relay_sessions WHERE person IN (SELECT id FROM relay_people WHERE role!='admin')")
+      await q.root('UPDATE platform_settings SET code=? WHERE code=?',next,code)
+    }
+    await q.root('UPDATE platform_clients SET name=?,code=? WHERE code=?',name,next,code)
+    await q.root('INSERT INTO platform_audit VALUES (?,?,?)',token(),Date.now(),'Edited company · '+client.name+' ('+code+') → '+name+' ('+next+')')
+    return
+  }
   if(input.action==='onboard'){
     const name=clean(input.name,80)
     check(!client && name,'Company already exists or name missing.',409)
@@ -450,17 +463,17 @@ async function snapshot(q,me){
   const proposals=(admin||mine.lead)?(await q('SELECT body FROM relay_staffing')).map(r=>JSON.parse(r.body)).filter(d=>admin||d.team===mine.team||d.author===me.id).sort((a,b)=>b.created-a.created):[]
   const incoming=admin||mine.lead?rows.map(r=>JSON.parse(r.body)).filter(t=>t.handoff&&(admin?vacant.includes(t.handoff.to):t.handoff.to===mine.team)).map(t=>({id:t.id,team:t.team,summary:t.summary,version:t.version,handoff:t.handoff})):[]
   const guides=(await q('SELECT body FROM relay_guides')).map(r=>JSON.parse(r.body)).filter(g=>!g.deleted)
-  return {customers:admin?await directory(q):[],bin,vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
+  return {customers:admin?await directory(q):isCare(mine)?(await directory(q)).filter(c=>!c.deleted):[],bin,vacant,careFallback,guides,careTeam:q.settings.care,serviceDefaults:q.settings.services,client:{base:q.client.space==='base',code:q.client.code,name:q.client.name},services:await categories(q),proposals,incoming,me:{...profile(me),...mine,care:isCare(mine)},teams,people,events,tickets,requests,routing,alerts:await inbox(q,me.id)}
 }
 
 async function dispatch(root,input,session,ip,bootstrap){
   const authenticating=['login','activate'].includes(input.action)
   const code=authenticating?(clean(input.workspace,20)||'ABC').toUpperCase():(session.includes('.')?session.split('.')[0]:'ABC')
-  const [client]=await root('SELECT * FROM platform_clients WHERE code=?',code==='PLATFORM'?'ABC':code)
+  const [client]=code==='PLATFORM'?await root("SELECT * FROM platform_clients WHERE space='base'"):await root('SELECT * FROM platform_clients WHERE code=?',code)
   check(client,'Invalid workspace or login.',401)
   const q=scoped(root,client)
   const [settings]=await root('SELECT body FROM platform_settings WHERE code=?',client.code)
-  q.settings=settings?JSON.parse(settings.body):{care:'Customer Care',services:client.code==='ABC'?[...defaults]:['General']}
+  q.settings=settings?JSON.parse(settings.body):{care:'Customer Care',services:client.space==='base'?[...defaults]:['General']}
   const now=Date.now()
   const {action}=input
   const username=clean(input.username,32).toLowerCase()
@@ -490,7 +503,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   }
   async function start(person){
     check(code!=='PLATFORM'||person.role==='admin','Use your company code.',403)
-    const secret=client.code+'.'+token()
+    const secret=(person.role==='admin'?'PLATFORM':client.code)+'.'+token()
     await q('DELETE FROM relay_sessions WHERE expires<=?',now)
     await q('INSERT INTO relay_sessions VALUES (?,?,?)',hash(secret),person.id,now+8*hour)
     await q('UPDATE relay_people SET last_seen=? WHERE id=?',now,person.id)
@@ -519,7 +532,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     const code=hash(clean(input.code,100))
     const [admin]=await q("SELECT id FROM relay_people WHERE role='admin'")
     let person
-    if(client.code==='ABC' && !admin && bootstrap && code===bootstrap){
+    if(client.space==='base' && !admin && bootstrap && code===bootstrap){
       person={id:token(),username:'admin',display:'Administrator',role:'admin'}
       await q('INSERT INTO relay_people (id,username,display,role,status) VALUES (?,?,?,?,?)',person.id,'admin',person.display,'admin','pending')
     } else {
@@ -535,8 +548,9 @@ async function dispatch(root,input,session,ip,bootstrap){
   const [me]=await q("SELECT p.* FROM relay_people p JOIN relay_sessions s ON s.person=p.id WHERE s.digest=? AND s.expires>? AND p.status='active'",sessionId,now)
   check(me,'Sign in to continue.',401)
   const admin=me.role==='company'
+  if(action==='editCompany') check(me.role==='admin')
   if(me.role==='admin'){
-    if(['onboard','resetCompany'].includes(action)){
+    if(['onboard','resetCompany','editCompany'].includes(action)){
       const invite=await clientAccess(q,input)
       return {data:{...await platformView(q,me),invite}}
     }
@@ -552,7 +566,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   if(me.role!=='admin') await ensureDirectory(q)
   let invite
   if(['createProfile','updateProfile','deleteProfile','restoreProfile'].includes(action)){
-    check(admin)
+    check(admin||(['createProfile','updateProfile'].includes(action)&&isCare(await membership(q,me.id))))
     await manageCustomer(q,input,me,log)
   } else if(['renameTeam','renameService'].includes(action)){
     check(admin)
@@ -829,7 +843,7 @@ async function dispatch(root,input,session,ip,bootstrap){
     check(!error,error,400)
     const ticket=old||{id:'INC-'+token().slice(0,10).toUpperCase(),created:now,history:[],version:0,reporter:request?.requester||label(me)}
     if(!row) check(team,'Choose a receiving team.',400)
-    if(!row) ticket.customer=request?request.customer||null:await intakeCustomer(q,input,admin)
+    if(!row) ticket.customer=request?request.customer||null:await intakeCustomer(q,input,admin||isCare(mine))
     const previousTeam=ticket.team
     const previousStage=ticket.stage
     const changed=Object.keys(values).filter(k=>ticket[k]!==values[k]).map(k=>k+' → '+values[k])

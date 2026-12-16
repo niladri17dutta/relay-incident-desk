@@ -510,13 +510,13 @@ test('recycle bin hides and restores a published guide and resolution',async()=>
 })
 test('company directory works independently and retains historical links',async()=>{
   const data={customerName:'Standalone',customerEmail:'directory@example.org',company:'Example',channel:'Email'}
-  await call('createProfile',data,care,403)
+  await call('createProfile',data,(await call('login',{username:'operator',password})).cookie,403)
   const before=await call('state',{},manager)
   const added=await call('createProfile',data,manager)
   assert.equal(added.tickets.length,before.tickets.length)
   const c=added.customers.find(p=>p.name==='Standalone')
   assert.ok(c)
-  assert.deepEqual((await call('state',{},care)).customers,[])
+  assert.ok((await call('state',{},care)).customers.some(p=>p.id===c.id))
   await call('deleteProfile',c,other,404)
   const input={...ticket,service:'Billing',team:'Operations',owner:'operator (@operator)',customerId:c.id,profileVersion:c.version}
   await call('ticket',input,manager)
@@ -530,6 +530,29 @@ test('company directory works independently and retains historical links',async(
   assert.equal(deleted.tickets.filter(t=>t.customer?.id===c.id).length,2)
   const saved=await call('restoreProfile',deleted.customers.find(p=>p.id===c.id),manager)
   assert.ok(saved.customers.some(p=>p.id===c.id&&!p.deleted))
+})
+test('care manages profiles and links cases across teams',async()=>{
+  const data={customerName:'Support',customerEmail:'support@example.org',company:'Example',channel:'Phone'}
+  const c=(await call('createProfile',data,care)).customers.find(p=>p.name==='Support')
+  for(const action of ['deleteProfile','restoreProfile']) await call(action,c,care,403)
+  const input={...ticket,service:'Billing',team:'Operations',owner:'operator (@operator)',customerId:c.id,profileVersion:c.version}
+  await call('ticket',input,care)
+  const changed=await call('updateProfile',{...data,id:c.id,version:c.version,customerName:'Edited'},care)
+  await call('ticket',input,care,409)
+  const profile=changed.customers.find(p=>p.id===c.id)
+  assert.equal(profile.name,'Edited')
+  await call('ticket',{...input,profileVersion:profile.version},manager)
+  assert.equal((await call('state',{},care)).tickets.filter(t=>t.customer?.id===c.id).length,2)
+})
+test('platform changes company identity while preserving workspace',async()=>{
+  const data={originalName:'Other',clientCode:'OTHER',name:'Transit',newCode:'RAIL'}
+  await call('editCompany',data,manager,403)
+  await call('editCompany',{...data,newCode:'ABC'},admin,409)
+  const result=await call('editCompany',data,admin)
+  assert.ok(result.companies.some(c=>c.code==='RAIL'&&c.name==='Transit'))
+  await call('state',{},other,401)
+  const view=await call('login',{username:'company',workspace:'RAIL',password})
+  assert.ok(view.services.includes('Reservation')&&view.teams.includes('QA'))
 })
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))

@@ -12,7 +12,7 @@ Company management and Customer Care share the review queue, regardless of lead 
 
 ## Customer cases and notifications
 
-Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. Company management can add, edit, delete and restore standalone profiles under Customers. Select a directory customer on a new support case. Incident history includes linked cases, activity, resolutions, interactions and recycled incidents. Profile edits retain original case contact details. Initial matching uses normalized name, email and company. Other staff see only accessible cases grouped by email. Customer Care and company managers can see customer cases across teams. Other users see only the cases in their existing scope.
+Select **Customer support case** when requesting or opening an incident. Enter the customer's name, email, optional company and contact channel. The case retains these details through approval. Customer Care and company management can add and edit standalone profiles under Customers. Only company management can delete or restore profiles and view recycled incidents. Select a directory customer on a new support case. Incident history includes linked cases, activity, resolutions, interactions and recycled incidents. Profile edits retain original case contact details. Initial matching uses normalized name, email and company. Other staff see only accessible cases grouped by email. Customer Care and company managers can see customer cases across teams. Other users see only the cases in their existing scope.
 
 Use **Log contact** to record a conversation, schedule a follow-up, mark a case as waiting for the customer or confirm resolution. Follow-up due uses the latest interaction date and the viewer's calendar day. No outbound message is sent. Keep passwords and payment details out of notes.
 
@@ -21,6 +21,8 @@ The bell opens an account-specific inbox. New requests alert Customer Care and c
 The visible app polls every 25 seconds and on return to the tab. The inbox displays up to 100 alerts, unread first. Delivery is in-app only. Earlier events are not backfilled.
 
 ## Company setup and approvals
+
+Platform admins can use Edit company to rename a company or change its login code. A code change signs staff out. Use the new code with existing credentials.
 
 1. Use PLATFORM and admin to sign in with the existing administrator password. Open Client companies. ABC retains the original workplace. Select Set up management for ABC, or Onboard company to provision a new client. Share the company code, username and one-time code privately.
 2. Management opens Activate account, enters its company code and activation code, then chooses a password. Subsequent logins use the company code, username and password. Management can review company cases and activity, create service categories and teams, and invite a lead for each vacant team. Start with Customer Care.

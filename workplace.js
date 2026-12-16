@@ -402,7 +402,7 @@ function customerFields(parent){
   const company=labeledControl(group,'input','company','Company (optional)')
   company.maxLength=100
   const channel=labeledControl(group,'select','channel','Reported via',contactChannels)
-  if(workplace.me.role==='company'){
+  if(workplace.me.role==='company'||workplace.me.care){
     const profiles=(workplace.customers||[]).filter(c=>!c.deleted)
     const picker=labeledControl(group,'select','customerId','Directory customer')
     picker.add(new Option('Enter new details',''))
@@ -523,7 +523,9 @@ function renderDirectory(query,filter,due){
   const root=$('clients')
   const customers=workplace.customers||[]
   const bar=node('div','','ops')
-  bar.append(action('Add customer',()=>customerProfile()),action(archivedCustomers?'Active customers':'Deleted customers · '+customers.filter(c=>c.deleted).length,()=>{
+  bar.append(action('Add customer',()=>customerProfile()))
+  const manager=workplace.me.role==='company'
+  if(manager) bar.append(action(archivedCustomers?'Active customers':'Deleted customers · '+customers.filter(c=>c.deleted).length,()=>{
     archivedCustomers=!archivedCustomers
     $('findClient').value=''
     $('clientFilter').selectedIndex=0
@@ -532,7 +534,7 @@ function renderDirectory(query,filter,due){
   root.replaceChildren(bar)
   const records=[...tickets,...workplace.bin,...workplace.requests.filter(r=>!r.ticketId)].sort((a,b)=>b.created-a.created)
   for(const c of [...customers].sort((a,b)=>b.created-a.created)){
-    if(!!c.deleted!==archivedCustomers) continue
+    if(!!c.deleted!==(manager&&archivedCustomers)) continue
     const all=records.filter(t=>t.customer?.id===c.id)
     if(![c.name,c.email,c.company,c.id,...all.map(t=>t.id+' '+t.summary)].join(' ').toLowerCase().includes(query)) continue
     const live=all.filter(t=>!t.deleted)
@@ -541,7 +543,8 @@ function renderDirectory(query,filter,due){
     const ops=node('div','','ops')
     const key={id:c.id,version:c.version}
     if(c.deleted) ops.append(action('Restore customer',()=>operation('Restore customer?',c.name,'restoreProfile',key,[],'Restore')))
-    else ops.append(action('Edit customer',()=>customerProfile(c)),action('Delete customer',()=>operation('Delete customer?',c.name+' will move to Deleted customers. Linked incidents and their historical contact details remain available.','deleteProfile',key,[],'Delete customer')))
+    else ops.append(action('Edit customer',()=>customerProfile(c)))
+    if(manager&&!c.deleted) ops.append(action('Delete customer',()=>operation('Delete customer?',c.name+' will move to Deleted customers. Linked incidents and their historical contact details remain available.','deleteProfile',key,[],'Delete customer')))
     const history=node('details')
     history.append(node('summary','Incident history · '+all.filter(t=>!t.status).length+' incidents · '+all.filter(t=>t.status).length+' requests'))
     if(!all.length) history.append(node('p','No incidents or requests yet.'))
@@ -556,7 +559,8 @@ function renderDirectory(query,filter,due){
         line.append(timeline,contactHistory(t))
         if(!t.deleted) line.append(action('Open incident',()=>openTicket(t)))
       }
-      if(!t.deleted) line.append(action('Edit case contact',()=>editCustomer(t)))
+      if(workplace.me.care&&!t.deleted&&!t.status) line.append(action('Log contact',()=>logContact(t)))
+      if(manager&&!t.deleted) line.append(action('Edit case contact',()=>editCustomer(t)))
       history.append(line)
     }
     panel.append(ops,history)
@@ -570,7 +574,7 @@ function renderCustomers(){
   const filter=$('clientFilter').value
   const now=new Date()
   const today=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
-  if(me.role==='company') return renderDirectory(query,filter,t=>!!t.contacts?.[0]?.due && t.contacts[0].due<=today)
+  if(me.role==='company'||me.care) return renderDirectory(query,filter,t=>!!t.contacts?.[0]?.due && t.contacts[0].due<=today)
   const groups=new Map()
   const cases=[...tickets,...requests.filter(r=>!r.ticketId || !tickets.some(t=>t.id===r.ticketId))]
     .filter(t=>t.customer).sort((a,b)=>b.created-a.created)
@@ -706,6 +710,7 @@ function renderPlatform(){
     info.append(node('b',c.name),node('small',c.code+' · @'+c.username+(c.lastSeen?' · Last login '+new Date(c.lastSeen).toLocaleString():'')))
     const first=c.status==='Awaiting setup'
     row.append(info,node('span',c.status,'badge '+(c.status==='active'?'green':'orange')),
+      action('Edit company',()=>operation('Edit company','Changing the login code requires staff to sign in again with the new code. Accounts and cases stay with this company.','editCompany',{clientCode:c.code,originalName:c.name},[['name','Company name','input',null,c.name],['newCode','Login code · 2–20 letters, numbers or hyphens','input',null,c.code]],'Save company')),
       action(first?'Set up management':'Reset company access',()=>operation(c.name,first?'Generate a private activation code for the company manager.':'This will end the company manager’s sessions and replace their login with a new activation code. Staff access is unchanged.','resetCompany',{clientCode:c.code},[],'Issue code')))
     list.append(row)
   }
