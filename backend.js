@@ -654,9 +654,9 @@ async function dispatch(root,input,session,ip,bootstrap){
     await log(me,'Created team '+name)
   } else if(action==='editMember'){
     const mine=await membership(q,me.id)
-    check(mine.lead)
-    const [member]=await q("SELECT p.*,j.title FROM relay_people p JOIN relay_roster r ON r.person=p.id LEFT JOIN relay_titles j ON j.person=p.id WHERE p.id=? AND p.role='member' AND p.status!='removed' AND r.team=? AND r.leads=0",clean(input.personId,64),mine.team)
-    check(member)
+    check(admin||mine.lead)
+    const [member]=await q("SELECT p.*,j.title,r.team,r.leads FROM relay_people p JOIN relay_roster r ON r.person=p.id LEFT JOIN relay_titles j ON j.person=p.id WHERE p.id=? AND p.role='member' AND p.status!='removed'",clean(input.personId,64))
+    check(member&&(admin||(member.team===mine.team&&member.leads===0)))
     check(member.username===input.previousUsername&&member.display===input.previousDisplay&&(member.title||'')===input.previousTitle,'Member details changed. Refresh before editing.',409)
     const title=clean(input.title,60)
     check(title,'Enter a job title of up to 60 characters.',400)

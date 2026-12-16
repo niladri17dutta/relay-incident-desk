@@ -673,6 +673,27 @@ test('lead edits only own members and preserves identity, permissions and case l
   const audit=(await call('state',{},manager)).events
   assert.ok(audit.some(e=>e.actor.includes('@supervisor')&&e.message.includes('New Staff (@newstaff)')))
 })
+test('management edits leads and members across teams but cannot edit another company',async()=>{
+  const before=await call('state',{},manager)
+  for(const username of ['outsider','newstaff']){
+    const p=before.people.find(person=>person.username===username)
+    assert.equal(p.lead,username==='outsider')
+    const edit={personId:p.id,previousUsername:p.username,previousDisplay:p.display,previousTitle:p.title,
+      display:'Updated '+username,username:username+'edited',title:'Service specialist'}
+    await call('editMember',edit,other,403)
+    await call('editMember',edit,admin,403)
+    const changed=await call('editMember',edit,manager)
+    const updated=changed.people.find(person=>person.id===p.id)
+    assert.equal(updated.display,edit.display)
+    assert.equal(updated.username,edit.username)
+    assert.equal(updated.title,edit.title)
+    assert.equal(updated.lead,p.lead)
+    assert.equal(updated.team,p.team)
+    assert.equal(changed.proposals.length,before.proposals.length)
+    assert.equal((await call('login',{username:edit.username,password})).me.id,p.id)
+    await call('editMember',edit,manager,409)
+  }
+})
 test('platform changes company identity while preserving workspace',async()=>{
   const data={originalName:'Other',clientCode:'OTHER',name:'Transit',newCode:'RAIL'}
   await call('editCompany',data,manager,403)

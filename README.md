@@ -33,7 +33,7 @@ Platform admins can use Edit company to rename a company or change its login cod
 
 ## Profile and directory
 
-Team leads can use **Edit member** in their team directory to change a member’s name, login username and job title immediately. The password, permissions and team stay unchanged. Share a changed username with the member before their next login.
+Company management can use **Edit team lead** or **Edit member** in the company directory to update names, usernames and job titles across teams without approval. Team leads can use **Edit member** in their team directory to change a member’s name, login username and job title immediately. The password, permissions and team stay unchanged. Share a changed username with the member before their next login.
 
 Team leads can issue invitations and remove members directly from their team directory without company approval. Removal revokes access and returns open work to the queue. The proposal path remains available for optional review. Team leads can directly suspend and reactivate their own members and restore them as members of the same team. A fresh activation code is required after restoration. Only company management can restore former leads and older removals without a recorded team.
 
