@@ -187,25 +187,47 @@ async function categories(q){
   const names=(await q('SELECT name FROM relay_services ORDER BY name')).map(s=>s.name)
   return [...new Set([...q.settings.services,...names])]
 }
+const clientQuery="SELECT c.*,COALESCE(a.access_state,'active') AS access_state FROM platform_clients c LEFT JOIN platform_access a ON a.space=c.space"
+const companyTransitions={
+  suspendCompany:{active:'suspended'},
+  reactivateCompany:{suspended:'active'},
+  deleteCompany:{active:'deleted',suspended:'deleted_suspended'},
+  restoreCompany:{deleted:'active',deleted_suspended:'suspended'}
+}
+const platformActions=['onboard','resetCompany','editCompany',...Object.keys(companyTransitions)]
+async function revokeStaff(root,client){
+  await scoped(root,client)("DELETE FROM relay_sessions WHERE person IN (SELECT id FROM relay_people WHERE role!='admin')")
+}
 async function platformView(q,me){
   const companies=[]
-  for(const client of await q.root('SELECT * FROM platform_clients ORDER BY name')){
+  for(const client of await q.root(clientQuery+' ORDER BY c.name')){
     const [account]=await scoped(q.root,client)("SELECT status,username,last_seen FROM relay_people WHERE role='company'")
-    companies.push({code:client.code,name:client.name,status:account?.status||'Awaiting setup',username:account?.username||'company',lastSeen:Number(account?.last_seen)||null})
+    companies.push({access:client.access_state,code:client.code,name:client.name,status:account?.status||'Awaiting setup',username:account?.username||'company',lastSeen:Number(account?.last_seen)||null})
   }
   return {me:profile(me),companies,events:await q.root('SELECT * FROM platform_audit ORDER BY at_ms DESC LIMIT 100')}
 }
 async function clientAccess(q,input){
   const code=clean(input.clientCode,20).toUpperCase()
   check(/^[A-Z][A-Z0-9-]{1,19}$/.test(code)&&code!=='PLATFORM','Use a unique company code of 2–20 characters.',400)
-  let [client]=await q.root('SELECT * FROM platform_clients WHERE code=?',code)
+  let [client]=await q.root(clientQuery+' WHERE c.code=?',code)
+  if(Object.hasOwn(companyTransitions,input.action)){
+    check(client,'Unknown company.',404)
+    const next=companyTransitions[input.action][client.access_state]
+    check(next&&client.name===input.originalName&&client.access_state===input.previous,'Company changed. Refresh first.',409)
+    await q.root('INSERT INTO platform_access VALUES (?,?) ON CONFLICT(space) DO UPDATE SET access_state=excluded.access_state',client.space,next)
+    if(next!=='active') await revokeStaff(q.root,client)
+    const verb={suspendCompany:'Suspended',reactivateCompany:'Reactivated',deleteCompany:'Deleted',restoreCompany:'Restored'}[input.action]
+    await q.root('INSERT INTO platform_audit VALUES (?,?,?)',token(),Date.now(),verb+' · '+client.name+' ('+code+')'+(next==='suspended'&&input.action==='restoreCompany'?' · still suspended':''))
+    return
+  }
+  if(client&&input.action!=='onboard') check(client.access_state==='active','Restore or reactivate the company first.',409)
   if(input.action==='editCompany'){
     const name=clean(input.name,80),next=clean(input.newCode,20).toUpperCase()
     check(client&&client.name===input.originalName,'Company changed. Refresh first.',409)
     check(name&&/^[A-Z][A-Z0-9-]{1,19}$/.test(next)&&next!=='PLATFORM','Enter a name and valid company code.',400)
     if(next!==code){
       check(!(await q.root('SELECT code FROM platform_clients WHERE code=?',next)).length,'Company code already in use.',409)
-      await scoped(q.root,client)("DELETE FROM relay_sessions WHERE person IN (SELECT id FROM relay_people WHERE role!='admin')")
+      await revokeStaff(q.root,client)
       await q.root('UPDATE platform_settings SET code=? WHERE code=?',next,code)
     }
     await q.root('UPDATE platform_clients SET name=?,code=? WHERE code=?',name,next,code)
@@ -469,8 +491,11 @@ async function snapshot(q,me){
 async function dispatch(root,input,session,ip,bootstrap){
   const authenticating=['login','activate'].includes(input.action)
   const code=authenticating?(clean(input.workspace,20)||'ABC').toUpperCase():(session.includes('.')?session.split('.')[0]:'ABC')
-  const [client]=code==='PLATFORM'?await root("SELECT * FROM platform_clients WHERE space='base'"):await root('SELECT * FROM platform_clients WHERE code=?',code)
+  const [client]=code==='PLATFORM'?await root("SELECT * FROM platform_clients WHERE space='base'"):await root(clientQuery+' WHERE c.code=?',code)
   check(client,'Invalid workspace or login.',401)
+  if(code!=='PLATFORM'&&client.access_state!=='active'&&input.action!=='logout'){
+    check(false,authenticating?'Company access is disabled. Contact the platform administrator.':'Sign in to continue.',authenticating?403:401)
+  }
   const q=scoped(root,client)
   const [settings]=await root('SELECT body FROM platform_settings WHERE code=?',client.code)
   q.settings=settings?JSON.parse(settings.body):{care:'Customer Care',services:client.space==='base'?[...defaults]:['General']}
@@ -548,9 +573,9 @@ async function dispatch(root,input,session,ip,bootstrap){
   const [me]=await q("SELECT p.* FROM relay_people p JOIN relay_sessions s ON s.person=p.id WHERE s.digest=? AND s.expires>? AND p.status='active'",sessionId,now)
   check(me,'Sign in to continue.',401)
   const admin=me.role==='company'
-  if(action==='editCompany') check(me.role==='admin')
+  if(platformActions.includes(action)) check(me.role==='admin')
   if(me.role==='admin'){
-    if(['onboard','resetCompany','editCompany'].includes(action)){
+    if(platformActions.includes(action)){
       const invite=await clientAccess(q,input)
       return {data:{...await platformView(q,me),invite}}
     }

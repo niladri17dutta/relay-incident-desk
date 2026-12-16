@@ -554,6 +554,41 @@ test('platform changes company identity while preserving workspace',async()=>{
   const view=await call('login',{username:'company',workspace:'RAIL',password})
   assert.ok(view.services.includes('Reservation')&&view.teams.includes('QA'))
 })
+test('suspension blocks staff and activation but leaves platform and unrelated companies available',async()=>{
+  const abc={clientCode:'ABC',originalName:'ABC',previous:'active'}
+  const before=await call('state',{},manager)
+  await call('suspendCompany',abc,manager,403)
+  await call('suspendCompany',abc,admin)
+  for(const cookie of [manager,care]) await call('state',{},cookie,401)
+  for(const username of ['director','operator']) await call('login',{username,password},'',403)
+  await call('activate',{code,password},'',403)
+  await call('login',{workspace:'PLATFORM',username:'platformowner',password})
+  await call('login',{workspace:'RAIL',username:'company',password})
+  await call('resetCompany',abc,admin,409)
+  await call('deleteCompany',abc,admin,409)
+  await call('deleteCompany',{...abc,previous:'suspended'},admin)
+  const view=await call('restoreCompany',{...abc,previous:'deleted_suspended'},admin)
+  assert.equal(view.companies.find(c=>c.code==='ABC').access,'suspended')
+  await call('login',{username:'director',password},'',403)
+  await call('reactivateCompany',{...abc,previous:'suspended'},admin)
+  await call('state',{},manager,401)
+  await call('state',{},care,401)
+  const restored=await call('login',{username:'director',password})
+  assert.equal(restored.tickets.length,before.tickets.length)
+  assert.equal(restored.customers.length,before.customers.length)
+})
+test('deleted client retains its code and data and requires a fresh login after restore',async()=>{
+  const rail={clientCode:'RAIL',originalName:'Transit',previous:'active'}
+  const login={workspace:'RAIL',username:'company',password}
+  const session=(await call('login',login)).cookie
+  await call('deleteCompany',rail,admin)
+  await call('state',{},session,401)
+  await call('login',login,'',403)
+  await call('onboard',{clientCode:'RAIL',name:'Replacement'},admin,409)
+  await call('restoreCompany',{...rail,previous:'deleted'},admin)
+  await call('state',{},session,401)
+  assert.ok((await call('login',login)).teams.includes('QA'))
+})
 test('repeated invalid codes throttle requests',async()=>{
   await store(q=>q('DELETE FROM relay_attempts'))
   for(let n=0;n<12;n++) await call('activate',{code:random(),password},'',401)

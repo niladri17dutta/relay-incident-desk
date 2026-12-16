@@ -702,19 +702,35 @@ $('onboard').onclick=()=>operation('Onboard company','Create an isolated workspa
 function renderPlatform(){
   const {companies,events}=workplace
   const root=$('companyList')
-  root.replaceChildren(stats([['Client companies',companies.length],['Active management accounts',companies.filter(c=>c.status==='active').length],['Awaiting activation',companies.filter(c=>c.status!=='active').length]]))
+  const current=companies.filter(c=>!c.access.startsWith('deleted'))
+  root.replaceChildren(stats([['Active companies',current.filter(c=>c.access==='active').length],['Suspended',current.filter(c=>c.access==='suspended').length],['Deleted',companies.length-current.length]]))
+  const removed=card('Deleted companies',node('p','Records and login codes are retained. Restore a company to return it to the directory.'))
   const list=card('Client directory',node('p','Company management controls staff and complaint records. Access codes expire in 24 hours.'))
   for(const c of companies){
     const row=node('div','','person')
     const info=node('div')
     info.append(node('b',c.name),node('small',c.code+' · @'+c.username+(c.lastSeen?' · Last login '+new Date(c.lastSeen).toLocaleString():'')))
     const first=c.status==='Awaiting setup'
-    row.append(info,node('span',c.status,'badge '+(c.status==='active'?'green':'orange')),
+    const deleted=c.access.startsWith('deleted')
+    const suspended=c.access==='suspended'
+    const control=(label,method,message)=>action(label,()=>operation(label,c.name+' ('+c.code+'). '+message,method,{clientCode:c.code,originalName:c.name,previous:c.access},[],label))
+    if(deleted){
+      row.append(info,node('span','Deleted','badge orange'),control('Restore company','restoreCompany',c.access==='deleted_suspended'?'The company will remain suspended until you reactivate it.':'Staff will be able to sign in again.'))
+      removed.append(row)
+      continue
+    }
+    row.append(info)
+    if(suspended) row.append(node('span','Suspended','badge orange'),control('Reactivate company','reactivateCompany','Staff can sign in again with their existing credentials.'))
+    else row.append(node('span',c.status,'badge '+(c.status==='active'?'green':'orange')),
       action('Edit company',()=>operation('Edit company','Changing the login code requires staff to sign in again with the new code. Accounts and cases stay with this company.','editCompany',{clientCode:c.code,originalName:c.name},[['name','Company name','input',null,c.name],['newCode','Login code · 2–20 letters, numbers or hyphens','input',null,c.code]],'Save company')),
       action(first?'Set up management':'Reset company access',()=>operation(c.name,first?'Generate a private activation code for the company manager.':'This will end the company manager’s sessions and replace their login with a new activation code. Staff access is unchanged.','resetCompany',{clientCode:c.code},[],'Issue code')))
+    if(!suspended) row.append(control('Suspend company','suspendCompany','End all staff sessions and block sign-in and activation until reactivated.'))
+    row.append(control('Delete company','deleteCompany','Sign everyone out and move this company to Deleted companies. All records will be retained for restoration.'))
     list.append(row)
   }
-  root.append(list,card('Platform activity',...events.map(e=>node('p',new Date(Number(e.at_ms)).toLocaleString()+' · '+e.message))))
+  root.append(list)
+  if(current.length!==companies.length) root.append(removed)
+  root.append(card('Platform activity',...events.map(e=>node('p',new Date(Number(e.at_ms)).toLocaleString()+' · '+e.message))))
 }
 const personInputs=[['display','Full name'],['username','Username'],['title','Job title']]
 function canReviewStaff(d){

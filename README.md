@@ -22,6 +22,8 @@ The visible app polls every 25 seconds and on return to the tab. The inbox displ
 
 ## Company setup and approvals
 
+Platform admins can suspend or reactivate companies. Suspension and deletion invalidate staff sessions and block sign-in and activation. Deletion is reversible and reserves the login code. Restoring a previously suspended company keeps it suspended until explicitly reactivated. Use PLATFORM for administrator access.
+
 Platform admins can use Edit company to rename a company or change its login code. A code change signs staff out. Use the new code with existing credentials.
 
 1. Use PLATFORM and admin to sign in with the existing administrator password. Open Client companies. ABC retains the original workplace. Select Set up management for ABC, or Onboard company to provision a new client. Share the company code, username and one-time code privately.
