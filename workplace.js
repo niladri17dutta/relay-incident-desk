@@ -811,7 +811,7 @@ function renderTeam(){
     }
     row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':'orange')))
     const ops=node('div','','ops')
-    if(manager){
+    if(manager||(me.lead&&!p.lead&&p.team===me.team)){
       const suspended=p.status==='suspended'
       const label=suspended?'Reactivate user':'Suspend user'
       const detail=suspended?'Existing passwords will work again. Accounts awaiting setup receive a new activation code.':'All sessions and activation codes will end. Open assignments return to the queue. Team membership and role are retained.'
@@ -852,18 +852,22 @@ function renderTeam(){
     roster.append(row)
   }
   root.append(roster)
-  if(manager){
+  if(manager||me.lead){
     const removed=people.filter(p=>p.role==='member'&&p.status==='removed')
     if(removed.length){
-      const archive=card('Removed users',node('p','Restore the same account and history with a new activation code. Choose a team and role.'))
+      const archive=card('Removed users',node('p',manager?'Restore the same account and history with a new activation code. Choose a team and role.':'Restore former members directly to '+me.team+' with a new activation code.'))
       for(const p of removed){
         const row=node('div','','person')
-        row.append(node('b',accountName(p)),action('Restore user',()=>operation('Restore user',accountName(p)+' will need to set a new password. Only teams without a lead can accept a restored lead.',
+        if(!manager) row.append(node('b',accountName(p)),action('Restore member',()=>operation('Restore member',accountName(p)+' will return to '+me.team+' as a member and must set a new password. No approval is required.',
+          'restoreUser',{username:p.username,personId:p.id,team:me.team,position:'Member'},[],'Restore and issue code')))
+        else row.append(node('b',accountName(p)),action('Restore user',()=>operation('Restore user',accountName(p)+' will need to set a new password. Only teams without a lead can accept a restored lead.',
           'restoreUser',{username:p.username,personId:p.id},[['team','Team','select',teams],['position','Role','select',['Member','Team lead']]],'Restore and issue code')))
         archive.append(row)
       }
       root.append(archive)
     }
+  }
+  if(manager){
     const audit=card('Company activity · latest 200 events')
     for(const event of events) audit.append(node('p',new Date(Number(event.at_ms)).toLocaleString()+' · '+event.actor+' · '+event.message))
     root.append(audit)

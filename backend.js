@@ -46,6 +46,7 @@ async function renameCategory(q,input,log,me){
   if(team){
     await q('INSERT INTO relay_teams VALUES (?)',name)
     await q('UPDATE relay_roster SET team=? WHERE team=?',name,old)
+    await q('UPDATE relay_former_members SET team=? WHERE team=?',name,old)
     await q('DELETE FROM relay_teams WHERE name=?',old)
     if(q.settings.care.toLowerCase()===old.toLowerCase()) q.settings.care=name
   }else{
@@ -118,6 +119,7 @@ async function addProfile(q,contact){
   return record
 }
 async function ensureDirectory(q){
+  await q('CREATE TABLE IF NOT EXISTS relay_former_members (person TEXT PRIMARY KEY, team TEXT NOT NULL)')
   if(q.settings.directoryReady) return
   await q('CREATE TABLE IF NOT EXISTS relay_customers (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
   const profiles=await directory(q)
@@ -340,13 +342,17 @@ async function personnel(q,me,input,notify,log){
     return
   }
   if(action==='restoreUser'){
-    check(company)
+    if(!company){
+      check(input.position==='Member'&&team===mine.team)
+      check((await q('SELECT person FROM relay_former_members WHERE person=? AND team=?',input.personId,mine.team)).length>0)
+    }
     const [removed]=await q("SELECT * FROM relay_people WHERE id=? AND username=? AND role='member' AND status='removed'",input.personId,username)
     check(removed,'Removed account unavailable. Refresh first.',409)
     check((await q('SELECT name FROM relay_teams WHERE name=?',team)).length,'Choose an existing team.',400)
     check(['Member','Team lead'].includes(input.position),'Choose a role.',400)
     const lead=input.position==='Team lead'
     if(lead) check(!await leader(team),'This team already has a lead. Choose Member or another team.',409)
+    await q('DELETE FROM relay_former_members WHERE person=?',removed.id)
     await q('INSERT INTO relay_roster VALUES (?,?,?)',removed.id,team,lead?1:0)
     await q('INSERT INTO relay_titles VALUES (?,?) ON CONFLICT(person) DO UPDATE SET title=excluded.title',removed.id,input.position)
     const secret=token()
@@ -355,7 +361,7 @@ async function personnel(q,me,input,notify,log){
     return secret
   }
   if(action==='suspendUser'||action==='reactivateUser'){
-    check(company)
+    check(company||(existing&&!existing.lead&&existing.team===mine.team))
     check(person&&person.id===input.personId&&person.status===input.previous&&existing.team===input.from&&existing.lead===input.lead,'Account changed. Refresh first.',409)
     if(action==='suspendUser'){
       check(['active','pending'].includes(person.status),'Account cannot be suspended.',409)
@@ -376,6 +382,7 @@ async function personnel(q,me,input,notify,log){
     check(company)
     check(person && person.id===input.personId,'Account changed. Refresh first.',409)
     await release(person.id,existing.team)
+    if(!existing.lead) await q('INSERT INTO relay_former_members VALUES (?,?)',person.id,existing.team)
     await q('DELETE FROM relay_roster WHERE person=?',person.id)
     await q('DELETE FROM relay_sessions WHERE person=?',person.id)
     await q("UPDATE relay_people SET status='removed',password_hash=NULL,invitation=NULL WHERE id=?",person.id)
@@ -425,6 +432,7 @@ async function personnel(q,me,input,notify,log){
           await q('DELETE FROM relay_roster WHERE person=?',p.id)
           await q('INSERT INTO relay_roster VALUES (?,?,0)',p.id,d.team)
         }else if(d.kind==='Remove'){
+          await q('INSERT INTO relay_former_members VALUES (?,?)',p.id,d.from)
           await release(p.id,d.from)
           await q('DELETE FROM relay_roster WHERE person=?',p.id)
           await q('DELETE FROM relay_sessions WHERE person=?',p.id)
@@ -505,8 +513,8 @@ async function snapshot(q,me){
   const rows=raw.filter(r=>!JSON.parse(r.body).deleted)
   const tickets=rows.filter(r=>admin||r.reporter===me.id||r.assignee===me.id||
     (mine.lead && JSON.parse(r.body).team===mine.team)||(isCare(mine)&&JSON.parse(r.body).customer)).map(row=>JSON.parse(row.body)).sort((a,b)=>b.created-a.created)
-  const people=(await q('SELECT j.title,p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads FROM relay_people p LEFT JOIN relay_roster r ON p.id=r.person LEFT JOIN relay_titles j ON j.person=p.id WHERE p.role!=\'admin\' ORDER BY p.username'))
-    .filter(p=>admin||p.id===me.id||(mine.team && p.team===mine.team && (p.status==='active'||mine.lead)))
+  const people=(await q('SELECT j.title,p.id,p.username,p.display,p.status,p.role,p.last_seen,r.team,r.leads,f.team AS former_team FROM relay_people p LEFT JOIN relay_former_members f ON f.person=p.id LEFT JOIN relay_roster r ON p.id=r.person LEFT JOIN relay_titles j ON j.person=p.id WHERE p.role!=\'admin\' ORDER BY p.username'))
+    .filter(p=>admin||p.id===me.id||(mine.lead&&p.status==='removed'&&p.former_team===mine.team)||(mine.team && p.team===mine.team && (p.status==='active'||mine.lead)))
     .map(p=>({...profile(p),title:p.title||'',lastSeen:(admin||mine.lead)?Number(p.last_seen)||null:null,team:p.team||'',lead:p.leads===1}))
   const events=admin?await q('SELECT actor,message,at_ms FROM relay_events ORDER BY at_ms DESC LIMIT 200'):[]
   const requests=(admin||isCare(mine)?await q('SELECT body FROM relay_requests'):

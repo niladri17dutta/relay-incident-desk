@@ -33,6 +33,8 @@ Platform admins can use Edit company to rename a company or change its login cod
 
 ## Profile and directory
 
+Team leads can directly suspend and reactivate their own members and restore them as members of the same team. A fresh activation code is required after restoration. Only company management can restore former leads and older removals without a recorded team.
+
 In Management, company managers can suspend and reactivate members and team leads. Suspension revokes sessions and setup codes, returns open assignments to the queue and keeps the team role. Reactivation retains the password or issues a new setup code for pending accounts. Under Removed users, select a team and role and issue a new activation code. Restoration retains the original account ID and history. A restored lead requires a vacancy.
 
 Every signed-in user can open **Edit Profile**, confirm the current password and update their name, username or password. Leaving the new password blank keeps it unchanged. Saving ends other sessions. Previous usernames stay reserved for their owners.
