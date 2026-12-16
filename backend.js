@@ -63,7 +63,7 @@ async function renameCategory(q,input,log,me){
   })
   await log(me,'Renamed '+(team?'team':'service')+' · '+old+' → '+name)
 }
-async function updateProfile(q,me,input,log){
+async function updateProfile(q,me,input,log,actor=me){
   const display=clean(input.display,100),username=clean(input.username,32).toLowerCase()
   check(display && (display.length<=50||display===me.display) && /^[a-z][a-z0-9._-]{2,31}$/.test(username),'Enter a name and a valid username of 3–32 characters.',400)
   if(username!==me.username){
@@ -92,7 +92,7 @@ async function updateProfile(q,me,input,log){
     }
   })
   Object.assign(me,{display,username})
-  await log(me,'Profile changed · '+before+' → '+after)
+  await log(actor,'Profile changed · '+before+' → '+after)
 }
 async function membership(q,id){
   const [r]=await q('SELECT team,leads FROM relay_roster WHERE person=?',id)
@@ -652,6 +652,19 @@ async function dispatch(root,input,session,ip,bootstrap){
     check(!(await q('SELECT name FROM relay_teams WHERE lower(name)=lower(?)',name)).length,'This team already exists.',409)
     await q('INSERT INTO relay_teams VALUES (?)',name)
     await log(me,'Created team '+name)
+  } else if(action==='editMember'){
+    const mine=await membership(q,me.id)
+    check(mine.lead)
+    const [member]=await q("SELECT p.*,j.title FROM relay_people p JOIN relay_roster r ON r.person=p.id LEFT JOIN relay_titles j ON j.person=p.id WHERE p.id=? AND p.role='member' AND p.status!='removed' AND r.team=? AND r.leads=0",clean(input.personId,64),mine.team)
+    check(member)
+    check(member.username===input.previousUsername&&member.display===input.previousDisplay&&(member.title||'')===input.previousTitle,'Member details changed. Refresh before editing.',409)
+    const title=clean(input.title,60)
+    check(title,'Enter a job title of up to 60 characters.',400)
+    await updateProfile(q,member,input,log,me)
+    if(title!==member.title){
+      await q('INSERT INTO relay_titles VALUES (?,?) ON CONFLICT(person) DO UPDATE SET title=excluded.title',member.id,title)
+      await log(me,'Job title changed · '+label(member)+' · '+(member.title||'Unset')+' → '+title)
+    }
   } else if(action==='profile'||action==='password'){
     const changing=action==='password'||!!input.password
     check(!changing||password.trim().length>=12,'Use 12–128 characters.',400)

@@ -813,6 +813,9 @@ function renderTeam(){
     row.append(info,node('span',p.status,'badge '+(p.status==='active'?'green':'orange')))
     const ops=node('div','','ops')
     if(manager||(me.lead&&!p.lead&&p.team===me.team)){
+      if(me.lead) ops.append(action('Edit member',()=>operation('Edit member','Changes take effect immediately. Share the new username with the member for their next sign-in. Job titles do not change permissions.',
+        'editMember',{personId:p.id,previousUsername:p.username,previousDisplay:p.display,previousTitle:p.title},
+        [['display','Full name','input',null,p.display],['username','Username','input',null,p.username],['title','Job title','input',null,p.title||'Member']],'Save changes')))
       const suspended=p.status==='suspended'
       const label=suspended?'Reactivate user':'Suspend user'
       const detail=suspended?'Existing passwords will work again. Accounts awaiting setup receive a new activation code.':'All sessions and activation codes will end. Open assignments return to the queue. Team membership and role are retained.'

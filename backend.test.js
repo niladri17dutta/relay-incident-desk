@@ -642,6 +642,37 @@ test('lead invites and removes only their own members without approval',async()=
   await call('login',{username:me.username,password},'',401)
   await activate(await call('restoreUser',{...target,team:me.team,position:'Member'},boss.cookie))
 })
+test('lead edits only own members and preserves identity, permissions and case links',async()=>{
+  const boss=await call('login',{username:'supervisor',password})
+  const outsider=await call('login',{username:'outsider',password})
+  const worker=await call('login',{username:'directstaff',password})
+  const p=boss.people.find(p=>p.id===worker.me.id)
+  const edit={personId:p.id,previousDisplay:p.display,previousUsername:p.username,previousTitle:p.title,
+    display:'New Staff',username:'newstaff',title:'Senior Analyst',lead:true,role:'admin',team:'Outside',password:random()}
+  const initial=await call('ticket',{...ticket,service:'Billing',team:p.team,owner:'Direct Staff (@directstaff)'},manager)
+  const item=initial.tickets.find(t=>t.owner==='Direct Staff (@directstaff)')
+  assert.ok(item)
+  await call('editMember',edit,worker.cookie,403)
+  await call('editMember',edit,outsider.cookie,403)
+  await call('editMember',{...edit,personId:boss.me.id},boss.cookie,403)
+  await call('editMember',{...edit,title:'  '},boss.cookie,400)
+  await call('editMember',{...edit,username:'worker'},boss.cookie,409)
+  const view=await call('editMember',edit,boss.cookie)
+  assert.equal(view.proposals.length,boss.proposals.length)
+  const updated=view.people.find(u=>u.id===p.id)
+  assert.equal(updated.title,edit.title)
+  assert.equal(updated.team,p.team)
+  assert.equal(updated.lead,false)
+  assert.equal(updated.role,'member')
+  assert.equal(view.tickets.find(t=>t.id===item.id).owner,'New Staff (@newstaff)')
+  await call('editMember',edit,boss.cookie,409)
+  await call('login',{username:p.username,password},'',401)
+  const login=await call('login',{username:edit.username,password})
+  assert.equal(login.me.id,p.id)
+  assert.equal(login.me.display,edit.display)
+  const audit=(await call('state',{},manager)).events
+  assert.ok(audit.some(e=>e.actor.includes('@supervisor')&&e.message.includes('New Staff (@newstaff)')))
+})
 test('platform changes company identity while preserving workspace',async()=>{
   const data={originalName:'Other',clientCode:'OTHER',name:'Transit',newCode:'RAIL'}
   await call('editCompany',data,manager,403)
