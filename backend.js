@@ -22,6 +22,12 @@ async function matches(password,stored){
   return crypto.timingSafeEqual(Buffer.from(actual),Buffer.from(sample)) && !!stored
 }
 
+async function workspaceQuery(root,client){
+  const q=scoped(root,client)
+  const [settings]=await root('SELECT body FROM platform_settings WHERE code=?',client.code)
+  q.settings=settings?JSON.parse(settings.body):{care:'Customer Care',services:client.space==='base'?[...defaults]:['General']}
+  return q
+}
 async function saveSettings(q){
   await q.root('INSERT INTO platform_settings VALUES (?,?) ON CONFLICT(code) DO UPDATE SET body=excluded.body',q.client.code,JSON.stringify(q.settings))
 }
@@ -196,15 +202,15 @@ const companyTransitions={
   deleteCompany:{active:'deleted',suspended:'deleted_suspended'},
   restoreCompany:{deleted:'active',deleted_suspended:'suspended'}
 }
-const platformActions=['onboard','resetCompany','editCompany',...Object.keys(companyTransitions)]
+const platformActions=['onboard','resetCompany','editCompany','editManagement',...Object.keys(companyTransitions)]
 async function revokeStaff(root,client){
   await scoped(root,client)("DELETE FROM relay_sessions WHERE person IN (SELECT id FROM relay_people WHERE role!='admin')")
 }
 async function platformView(q,me){
   const companies=[]
   for(const client of await q.root(clientQuery+' ORDER BY c.name')){
-    const [account]=await scoped(q.root,client)("SELECT status,username,last_seen FROM relay_people WHERE role='company'")
-    companies.push({access:client.access_state,code:client.code,name:client.name,status:account?.status||'Awaiting setup',username:account?.username||'company',lastSeen:Number(account?.last_seen)||null})
+    const [account]=await scoped(q.root,client)("SELECT id,display,status,username,last_seen FROM relay_people WHERE role='company'")
+    companies.push({managerId:account?.id,managerName:account?.display,access:client.access_state,code:client.code,name:client.name,status:account?.status||'Awaiting setup',username:account?.username||'company',lastSeen:Number(account?.last_seen)||null})
   }
   return {me:profile(me),companies,events:await q.root('SELECT * FROM platform_audit ORDER BY at_ms DESC LIMIT 100')}
 }
@@ -220,6 +226,16 @@ async function clientAccess(q,input){
     if(next!=='active') await revokeStaff(q.root,client)
     const verb={suspendCompany:'Suspended',reactivateCompany:'Reactivated',deleteCompany:'Deleted',restoreCompany:'Restored'}[input.action]
     await q.root('INSERT INTO platform_audit VALUES (?,?,?)',token(),Date.now(),verb+' · '+client.name+' ('+code+')'+(next==='suspended'&&input.action==='restoreCompany'?' · still suspended':''))
+    return
+  }
+  if(input.action==='editManagement'){
+    check(client&&!client.access_state.startsWith('deleted'),'Company unavailable.',404)
+    const db=await workspaceQuery(q.root,client)
+    const [manager]=await db("SELECT id,display,username,role FROM relay_people WHERE role='company'")
+    check(manager&&manager.id===input.managerId&&manager.display===input.previousDisplay&&manager.username===input.previousUsername,'Management account changed. Refresh first.',409)
+    await updateProfile(db,manager,input,async(_,message)=>{
+      await q.root('INSERT INTO platform_audit VALUES (?,?,?)',token(),Date.now(),'Management account · '+code+' · '+message)
+    })
     return
   }
   if(client&&input.action!=='onboard') check(client.access_state==='active','Restore or reactivate the company first.',409)
@@ -537,9 +553,7 @@ async function dispatch(root,input,session,ip,bootstrap){
   if(code!=='PLATFORM'&&client.access_state!=='active'&&input.action!=='logout'){
     check(false,authenticating?'Company access is disabled. Contact the platform administrator.':'Sign in to continue.',authenticating?403:401)
   }
-  const q=scoped(root,client)
-  const [settings]=await root('SELECT body FROM platform_settings WHERE code=?',client.code)
-  q.settings=settings?JSON.parse(settings.body):{care:'Customer Care',services:client.space==='base'?[...defaults]:['General']}
+  const q=await workspaceQuery(root,client)
   const now=Date.now()
   const {action}=input
   const username=clean(input.username,32).toLowerCase()

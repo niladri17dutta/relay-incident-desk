@@ -709,7 +709,7 @@ function renderPlatform(){
   for(const c of companies){
     const row=node('div','','person')
     const info=node('div')
-    info.append(node('b',c.name),node('small',c.code+' · @'+c.username+(c.lastSeen?' · Last login '+new Date(c.lastSeen).toLocaleString():'')))
+    info.append(node('b',c.name),node('small',c.code+' · '+(c.managerName?c.managerName+' (@'+c.username+')':'Awaiting setup')+(c.lastSeen?' · Last login '+new Date(c.lastSeen).toLocaleString():'')))
     const first=c.status==='Awaiting setup'
     const deleted=c.access.startsWith('deleted')
     const suspended=c.access==='suspended'
@@ -724,6 +724,10 @@ function renderPlatform(){
     else row.append(node('span',c.status,'badge '+(c.status==='active'?'green':'orange')),
       action('Edit company',()=>operation('Edit company','Changing the login code requires staff to sign in again with the new code. Accounts and cases stay with this company.','editCompany',{clientCode:c.code,originalName:c.name},[['name','Company name','input',null,c.name],['newCode','Login code · 2–20 letters, numbers or hyphens','input',null,c.code]],'Save company')),
       action(first?'Set up management':'Reset company access',()=>operation(c.name,first?'Generate a private activation code for the company manager.':'This will end the company manager’s sessions and replace their login with a new activation code. Staff access is unchanged.','resetCompany',{clientCode:c.code},[],'Issue code')))
+    if(c.managerId) row.append(action('Edit management account',()=>operation('Edit management account',
+      c.name+' ('+c.code+') · Share the new username with the manager for their next sign-in. The password, company code and access status stay unchanged.',
+      'editManagement',{clientCode:c.code,managerId:c.managerId,previousUsername:c.username,previousDisplay:c.managerName},
+      [['display','Manager name','input',null,c.managerName],['username','Login username','input',null,c.username]],'Save changes')))
     if(!suspended) row.append(control('Suspend company','suspendCompany','End all staff sessions and block sign-in and activation until reactivated.'))
     row.append(control('Delete company','deleteCompany','Sign everyone out and move this company to Deleted companies. All records will be retained for restoration.'))
     list.append(row)

@@ -22,6 +22,8 @@ The visible app polls every 25 seconds and on return to the tab. The inbox displ
 
 ## Company setup and approvals
 
+In the platform client directory, choose **Edit management account** to update the manager’s display name and login username. Share the new username with the manager. Their password, company code, activation status and records are preserved. Suspended companies stay suspended. Restore a deleted company before editing its account.
+
 Platform admins can suspend or reactivate companies. Suspension and deletion invalidate staff sessions and block sign-in and activation. Deletion is reversible and reserves the login code. Restoring a previously suspended company keeps it suspended until explicitly reactivated. Use PLATFORM for administrator access.
 
 Platform admins can use Edit company to rename a company or change its login code. A code change signs staff out. Use the new code with existing credentials.
